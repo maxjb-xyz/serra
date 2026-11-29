@@ -16,6 +16,9 @@ tauri-build = { version = "2", features = [] }
 
 [dependencies]
 serra-audio = { path = "../crates/serra-audio" }
+serra-capture = { path = "../crates/serra-capture" }
+serra-devices = { path = "../crates/serra-devices" }
+serra-scenes = { path = "../crates/serra-scenes" }
 serde.workspace = true
 anyhow.workspace = true
 
@@ -28,3 +31,11 @@ serde_json.workspace = true
 # and unit-tested. Drop this gate when Linux support lands.
 [target.'cfg(not(target_os = "linux"))'.dependencies]
 tauri = { version = "2", features = ["tray-icon"] }
+
+[target.'cfg(windows)'.dependencies]
+windows = { workspace = true, features = [
+    "Foundation",
+    "Graphics_Capture",
+    "Win32_Foundation",
+    "Win32_UI_Shell",
+] }

@@ -1,13 +1,15 @@
 //! `#[tauri::command]` handlers — thin wrappers over [`AudioShell`]. Names match the comments in
 //! `ui/src/lib/api.ts`. Arguments arrive camelCase from JS and are mapped to snake_case by Tauri.
 //!
-//! Only Sound (serra-audio) is wired. Detect / clips / devices / scenes / settings commands land
-//! with their crates (milestones 2–5, 7); until then the UI serves those from its mock.
+//! Sound, clips, devices, and scenes are wired. Detect and settings remain mock-backed in the UI.
 
+use crate::capture_state::{BufferPatch, CaptureShell, ClipDto};
+use crate::devices_state::{DevicePatch, DevicesShell};
 use crate::dto::{
     meter_frames, AudioEndpoint, Channel, ChannelState, GamePreset, GeneralPreset, MeterFrame,
     MicChain, MicChainPatch, MixerState, MonitorMix, MonitorPatch, SpatialMode,
 };
+use crate::scenes_state::ScenesShell;
 use crate::state::AudioShell;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
@@ -17,6 +19,9 @@ use tauri::ipc::Channel as IpcChannel;
 use tauri::{AppHandle, Emitter, State};
 
 pub type Shell = Mutex<AudioShell>;
+pub type CaptureState = Mutex<CaptureShell>;
+pub type DevicesState = Mutex<DevicesShell>;
+pub type ScenesState = Mutex<ScenesShell>;
 /// Errors cross IPC as plain strings; the UI's `report()` shows them.
 type CmdResult<T> = Result<T, String>;
 
@@ -28,6 +33,30 @@ fn lock<'a>(shell: &'a State<'_, Shell>) -> CmdResult<MutexGuard<'a, AudioShell>
 
 fn err(error: anyhow::Error) -> String {
     format!("{error:#}")
+}
+
+fn lock_capture<'a>(shell: &'a State<'_, CaptureState>) -> CmdResult<MutexGuard<'a, CaptureShell>> {
+    shell
+        .lock()
+        .map_err(|_| "capture state is poisoned (a previous command panicked)".to_owned())
+}
+
+fn lock_devices<'a>(shell: &'a State<'_, DevicesState>) -> CmdResult<MutexGuard<'a, DevicesShell>> {
+    shell
+        .lock()
+        .map_err(|_| "devices state is poisoned (a previous command panicked)".to_owned())
+}
+
+fn lock_scenes<'a>(shell: &'a State<'_, ScenesState>) -> CmdResult<MutexGuard<'a, ScenesShell>> {
+    shell
+        .lock()
+        .map_err(|_| "scenes state is poisoned (a previous command panicked)".to_owned())
+}
+
+fn emit_event<T: serde::Serialize + Clone>(app: &AppHandle, name: &str, payload: &T) {
+    if let Err(error) = app.emit(name, payload) {
+        eprintln!("serra: failed to emit {name}: {error}");
+    }
 }
 
 /// Emits `mixer-changed` so every view picks up a mix change it didn't initiate.
@@ -193,4 +222,184 @@ pub fn audio_unsubscribe_meters(streams: State<'_, MeterStreams>, id: u32) -> Cm
         stop.store(true, Ordering::Relaxed);
     }
     Ok(())
+}
+
+// ───────────────────────────── capture ─────────────────────────────
+
+#[tauri::command]
+pub fn capture_list_clips(shell: State<'_, CaptureState>) -> CmdResult<Vec<ClipDto>> {
+    lock_capture(&shell)?.list_clips().map_err(err)
+}
+
+#[tauri::command]
+pub fn capture_save_clip(
+    app: AppHandle,
+    shell: State<'_, CaptureState>,
+    trigger: serra_capture::ClipTrigger,
+) -> CmdResult<ClipDto> {
+    let clip = lock_capture(&shell)?.save_clip(trigger).map_err(err)?;
+    emit_event(&app, "clip-saved", &clip);
+    Ok(clip)
+}
+
+#[tauri::command]
+pub fn capture_delete_clip(
+    shell: State<'_, CaptureState>,
+    id: serra_capture::ClipId,
+) -> CmdResult<Vec<ClipDto>> {
+    lock_capture(&shell)?.delete_clip(id).map_err(err)
+}
+
+#[tauri::command]
+pub fn capture_rename_clip(
+    shell: State<'_, CaptureState>,
+    id: serra_capture::ClipId,
+    title: String,
+) -> CmdResult<Vec<ClipDto>> {
+    lock_capture(&shell)?.rename_clip(id, title).map_err(err)
+}
+
+#[tauri::command]
+pub fn capture_export_clip(
+    shell: State<'_, CaptureState>,
+    id: serra_capture::ClipId,
+    format: serra_capture::ExportFormat,
+) -> CmdResult<std::path::PathBuf> {
+    lock_capture(&shell)?.export_clip(id, format).map_err(err)
+}
+
+#[tauri::command]
+pub fn capture_open_clip(
+    shell: State<'_, CaptureState>,
+    id: serra_capture::ClipId,
+    reveal: bool,
+) -> CmdResult<()> {
+    let path = lock_capture(&shell)?.clip_path(&id).map_err(err)?;
+    #[cfg(windows)]
+    let mut command = if reveal {
+        let mut command = std::process::Command::new("explorer.exe");
+        command.arg(format!("/select,{}", path.display()));
+        command
+    } else {
+        let mut command = std::process::Command::new("cmd.exe");
+        command.args(["/C", "start", ""]).arg(&path);
+        command
+    };
+    #[cfg(not(windows))]
+    let mut command = {
+        let target = if reveal {
+            path.parent().unwrap_or(&path)
+        } else {
+            &path
+        };
+        let mut command = std::process::Command::new("xdg-open");
+        command.arg(target);
+        command
+    };
+    command
+        .spawn()
+        .map(drop)
+        .map_err(|error| format!("failed to open {}: {error}", path.display()))
+}
+
+#[tauri::command]
+pub fn capture_get_buffer(shell: State<'_, CaptureState>) -> CmdResult<serra_capture::BufferState> {
+    Ok(lock_capture(&shell)?.buffer_state())
+}
+
+#[tauri::command]
+pub fn capture_set_buffer(
+    app: AppHandle,
+    shell: State<'_, CaptureState>,
+    patch: BufferPatch,
+) -> CmdResult<serra_capture::BufferState> {
+    let state = lock_capture(&shell)?.set_buffer(patch).map_err(err)?;
+    emit_event(&app, "buffer-changed", &state);
+    Ok(state)
+}
+
+// ───────────────────────────── devices ─────────────────────────────
+
+#[tauri::command]
+pub fn devices_list(shell: State<'_, DevicesState>) -> CmdResult<Vec<serra_devices::Device>> {
+    lock_devices(&shell)?
+        .list()
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+pub fn devices_update(
+    app: AppHandle,
+    shell: State<'_, DevicesState>,
+    id: serra_devices::DeviceId,
+    patch: DevicePatch,
+) -> CmdResult<Vec<serra_devices::Device>> {
+    let devices = lock_devices(&shell)?
+        .update(id, patch)
+        .map_err(|error| error.to_string())?;
+    emit_event(&app, "devices-changed", &devices);
+    Ok(devices)
+}
+
+// ───────────────────────────── scenes ─────────────────────────────
+
+#[tauri::command]
+pub fn scenes_get(shell: State<'_, ScenesState>) -> CmdResult<serra_scenes::SceneState> {
+    Ok(lock_scenes(&shell)?.state())
+}
+
+#[tauri::command]
+pub fn scenes_toggle(
+    app: AppHandle,
+    shell: State<'_, ScenesState>,
+    enabled: Option<bool>,
+) -> CmdResult<serra_scenes::SceneState> {
+    let state = lock_scenes(&shell)?.toggle(enabled);
+    emit_event(&app, "scene-changed", &state);
+    Ok(state)
+}
+
+#[tauri::command]
+pub fn scenes_set_active(
+    app: AppHandle,
+    shell: State<'_, ScenesState>,
+    id: Option<serra_scenes::SceneId>,
+) -> CmdResult<serra_scenes::SceneState> {
+    let state = lock_scenes(&shell)?.set_active(id).map_err(err)?;
+    emit_event(&app, "scene-changed", &state);
+    Ok(state)
+}
+
+#[tauri::command]
+pub fn scenes_update(
+    app: AppHandle,
+    shell: State<'_, ScenesState>,
+    id: serra_scenes::SceneId,
+    patch: serra_scenes::ScenePatch,
+) -> CmdResult<serra_scenes::SceneState> {
+    let state = lock_scenes(&shell)?.update(id, patch).map_err(err)?;
+    emit_event(&app, "scene-changed", &state);
+    Ok(state)
+}
+
+#[tauri::command]
+pub fn scenes_create(
+    app: AppHandle,
+    shell: State<'_, ScenesState>,
+    name: String,
+) -> CmdResult<serra_scenes::SceneState> {
+    let state = lock_scenes(&shell)?.create(name);
+    emit_event(&app, "scene-changed", &state);
+    Ok(state)
+}
+
+#[tauri::command]
+pub fn scenes_delete(
+    app: AppHandle,
+    shell: State<'_, ScenesState>,
+    id: serra_scenes::SceneId,
+) -> CmdResult<serra_scenes::SceneState> {
+    let state = lock_scenes(&shell)?.delete(id).map_err(err)?;
+    emit_event(&app, "scene-changed", &state);
+    Ok(state)
 }

@@ -4,8 +4,11 @@
 // On Linux only the platform-neutral glue is built (see Cargo.toml); outside tests nothing calls it.
 #![cfg_attr(target_os = "linux", allow(dead_code))]
 
+mod capture_state;
+mod devices_state;
 mod dto;
 mod engine;
+mod scenes_state;
 mod state;
 
 #[cfg(not(target_os = "linux"))]
@@ -18,8 +21,11 @@ pub use app::run;
 
 #[cfg(not(target_os = "linux"))]
 mod app {
+    use crate::capture_state::CaptureShell;
     use crate::commands::{self, MeterStreams};
+    use crate::devices_state::DevicesShell;
     use crate::engine::AudioEngine;
+    use crate::scenes_state::ScenesShell;
     use crate::state::AudioShell;
     use crate::tray;
     use serra_audio::{DeviceChange, DeviceChangeCallback};
@@ -37,6 +43,50 @@ mod app {
         Ok(serra_audio::MockBackend::default())
     }
 
+    #[cfg(not(windows))]
+    fn make_capture_backend() -> serra_capture::MockCaptureBackend {
+        serra_capture::MockCaptureBackend::default()
+    }
+
+    #[cfg(windows)]
+    fn make_devices_backend() -> serra_devices::Result<serra_devices::WindowsHidBackend> {
+        serra_devices::WindowsHidBackend::new()
+    }
+    #[cfg(not(windows))]
+    fn make_devices_backend() -> serra_devices::Result<serra_devices::MockDeviceBackend> {
+        Ok(serra_devices::MockDeviceBackend::default())
+    }
+
+    /// WGC needs the user to choose the window/monitor it will capture. The capture crate owns
+    /// frame delivery; the shell only supplies the picker result and user-facing paths.
+    #[cfg(windows)]
+    fn make_capture_backend(app: &tauri::App) -> anyhow::Result<serra_capture::WgcCaptureBackend> {
+        use anyhow::{anyhow, Context};
+        use windows::core::Interface;
+        use windows::Graphics::Capture::GraphicsCapturePicker;
+        use windows::Win32::Foundation::HWND;
+        use windows::Win32::UI::Shell::IInitializeWithWindow;
+
+        let window = app
+            .get_webview_window(tray::MAIN_WINDOW)
+            .context("main window is unavailable for the capture picker")?;
+        let native = window.hwnd()?;
+        let picker = GraphicsCapturePicker::new()?;
+        let initialize: IInitializeWithWindow = picker.cast()?;
+        // The picker is a WinRT object hosted by a Win32 Tauri window.
+        unsafe { initialize.Initialize(HWND(native.0))? };
+        let item = picker
+            .PickSingleItemAsync()?
+            .get()
+            .map_err(|error| anyhow!("no capture target was selected: {error}"))?;
+        let save_path = app.path().video_dir()?.join("Serra");
+        Ok(serra_capture::WgcCaptureBackend::new(
+            item,
+            save_path,
+            "Ctrl+Shift+F10".to_owned(),
+        ))
+    }
+
     pub fn run() {
         tauri::Builder::default()
             .manage(MeterStreams::default())
@@ -49,7 +99,19 @@ mod app {
                 });
                 let engine = AudioEngine::spawn(make_backend, on_change)?;
                 app.manage(Mutex::new(AudioShell::new(engine)));
+                #[cfg(not(windows))]
+                app.manage(Mutex::new(CaptureShell::new(make_capture_backend())));
+                #[cfg(windows)]
+                app.manage(Mutex::new(CaptureShell::new(make_capture_backend(app)?)));
+                let (peripheral_tx, peripheral_rx) = mpsc::channel();
+                let mut devices = DevicesShell::new(make_devices_backend()?);
+                devices.subscribe(move |id| {
+                    let _ = peripheral_tx.send(id);
+                })?;
+                app.manage(Mutex::new(devices));
+                app.manage(Mutex::new(ScenesShell::default()));
                 spawn_device_watcher(handle.clone(), change_rx)?;
+                spawn_devices_watcher(handle.clone(), peripheral_rx)?;
                 tray::init(&handle)?;
                 register_hotkeys(&handle);
                 Ok(())
@@ -80,6 +142,22 @@ mod app {
                 commands::presets_apply_game,
                 commands::audio_subscribe_meters,
                 commands::audio_unsubscribe_meters,
+                commands::capture_list_clips,
+                commands::capture_save_clip,
+                commands::capture_delete_clip,
+                commands::capture_rename_clip,
+                commands::capture_export_clip,
+                commands::capture_open_clip,
+                commands::capture_get_buffer,
+                commands::capture_set_buffer,
+                commands::devices_list,
+                commands::devices_update,
+                commands::scenes_get,
+                commands::scenes_toggle,
+                commands::scenes_set_active,
+                commands::scenes_update,
+                commands::scenes_create,
+                commands::scenes_delete,
             ])
             .run(tauri::generate_context!())
             .expect("error while running Serra");
@@ -107,6 +185,33 @@ mod app {
                             let _ = app.emit("endpoints-changed", endpoints);
                         }
                         Err(error) => eprintln!("serra: endpoint refresh failed: {error:#}"),
+                    }
+                }
+            })
+            .map(drop)
+    }
+
+    /// Re-enumerates peripherals after the backend reports hotplug/battery/control changes.
+    fn spawn_devices_watcher(
+        app: AppHandle,
+        changes: mpsc::Receiver<serra_devices::DeviceId>,
+    ) -> std::io::Result<()> {
+        std::thread::Builder::new()
+            .name("serra-peripheral-watcher".into())
+            .spawn(move || {
+                while changes.recv().is_ok() {
+                    std::thread::sleep(Duration::from_millis(150));
+                    while changes.try_recv().is_ok() {}
+                    let shell = app.state::<commands::DevicesState>();
+                    let devices = match shell.lock() {
+                        Ok(mut shell) => shell.list(),
+                        Err(_) => break,
+                    };
+                    match devices {
+                        Ok(devices) => {
+                            let _ = app.emit("devices-changed", devices);
+                        }
+                        Err(error) => eprintln!("serra: peripheral refresh failed: {error}"),
                     }
                 }
             })
