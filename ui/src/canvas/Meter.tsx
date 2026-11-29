@@ -74,7 +74,7 @@ export function Meter({
 
     const c = {
       track: color("surface-2"),
-      accent: color("accent"),
+      accent: color(`ch-${channel.toLowerCase()}` as "ch-game" | "ch-chat" | "ch-media" | "ch-aux" | "ch-mic"),
       danger: color("danger"),
       peak: color("text"),
       notch: color("bg"),
@@ -87,7 +87,6 @@ export function Meter({
     let fill: CanvasGradient | null = null;
     let fillKey = "";
     const onAccent = () => {
-      c.accent = color("accent");
       fill = null;
       fillKey = "";
     };
