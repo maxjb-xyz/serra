@@ -1,60 +1,46 @@
-import { Clapperboard, Cpu, Layers, LayoutGrid, Settings, SlidersVertical } from "lucide-react";
-import type { ComponentType } from "react";
 import { NavLink } from "react-router";
-import { cx } from "./ui";
+import { Clapperboard, Layers, LayoutGrid, Mouse, Settings, SlidersVertical, type LucideIcon } from "lucide-react";
 
-type Item = { to: string; label: string; icon: ComponentType<{ className?: string }>; secondary?: boolean };
-const primary: Item[] = [
-  { to: "/", label: "Home", icon: LayoutGrid },
-  { to: "/sound", label: "Sound", icon: SlidersVertical },
-  { to: "/clips", label: "Clips", icon: Clapperboard },
-  { to: "/devices", label: "Devices", icon: Cpu },
+// Icon rail, 72px. Two groups (Overview, Modules) split by a hairline; Settings pinned bottom.
+// Labels live in aria-label + title (tooltip). No logo, no version number here.
+
+type Item = { to: string; label: string; Icon: LucideIcon };
+const GROUPS: { label: string; items: Item[] }[] = [
+  { label: "Overview", items: [
+    { to: "/", label: "Home", Icon: LayoutGrid },
+    { to: "/scenes", label: "Scenes", Icon: Layers },
+  ]},
+  { label: "Modules", items: [
+    { to: "/sound", label: "Sound", Icon: SlidersVertical },
+    { to: "/clips", label: "Clips", Icon: Clapperboard },
+    { to: "/devices", label: "Devices", Icon: Mouse },
+  ]},
 ];
-const scenes: Item = { to: "/scenes", label: "Scenes", icon: Layers, secondary: true };
-const settings: Item = { to: "/settings", label: "Settings", icon: Settings };
 
-function NavItem({ item }: { item: Item }) {
-  const Icon = item.icon;
+function RailLink({ to, label, Icon }: Item) {
   return (
     <NavLink
-      to={item.to}
-      end={item.to === "/"}
+      to={to} end={to === "/"} aria-label={label} title={label}
       className={({ isActive }) =>
-        cx(
-          "group relative flex w-full flex-col items-center gap-1 rounded-md py-2 transition-colors duration-100 ease-mech",
-          isActive ? "text-text" : item.secondary ? "text-muted/70 hover:text-text" : "text-muted hover:text-text",
-        )
-      }
+        `grid size-11 place-items-center rounded-[11px] transition-colors ${
+          isActive ? "bg-accent-soft text-accent shadow-[inset_0_0_0_1px_var(--accent-line),0_0_24px_var(--accent-soft)]"
+                   : "text-fg-muted hover:bg-white/5 hover:text-white"}`}
     >
-      {({ isActive }) => (
-        <>
-          <span
-            aria-hidden
-            className={cx(
-              "absolute top-2 bottom-2 -left-2 w-0.5 rounded-r bg-accent transition-opacity duration-100",
-              isActive ? "opacity-100" : "opacity-0",
-            )}
-          />
-          <span className={cx("flex size-8 items-center justify-center rounded-md transition-colors duration-100", isActive ? "bg-surface-2" : "group-hover:bg-surface-2/60")}>
-            <Icon className={cx(item.secondary ? "size-[15px]" : "size-4", isActive && "text-accent")} />
-          </span>
-          <span className={cx("text-[10px] leading-none font-medium", item.secondary && "font-normal")}>{item.label}</span>
-        </>
-      )}
+      <Icon size={19} strokeWidth={1.9} aria-hidden="true" />
     </NavLink>
   );
 }
-
 export function Sidebar() {
   return (
-    <nav aria-label="Main" className="flex w-[68px] shrink-0 flex-col items-center gap-1 border-r border-border/60 bg-surface px-2 py-2.5">
-      {primary.map((i) => (
-        <NavItem key={i.to} item={i} />
+    <nav aria-label="Main" className="flex w-[72px] shrink-0 flex-col items-center gap-2.5 border-r border-white/7 bg-black/60 px-3 py-3.5 backdrop-blur-md">
+      {GROUPS.map((g, i) => (
+        <div key={g.label} role="group" aria-label={g.label}
+          className={`flex w-full flex-col items-center gap-1 ${i ? "border-t border-white/7 pt-2.5" : ""}`}>
+          {g.items.map((it) => <RailLink key={it.to} {...it} />)}
+        </div>
       ))}
-      <div className="my-1.5 h-px w-8 bg-border/60" aria-hidden />
-      <NavItem item={scenes} />
       <div className="flex-1" />
-      <NavItem item={settings} />
+      <RailLink to="/settings" label="Settings" Icon={Settings} />
     </nav>
   );
 }
