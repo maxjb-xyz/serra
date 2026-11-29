@@ -9,6 +9,7 @@ export const ACCENT_SWATCHES = [
 
 export const DEFAULT_ACCENT = ACCENT_SWATCHES[0];
 const KEY = "serra.accent";
+const BACKGROUND_KEY = "serra.ascii-density";
 const HEX = /^#[0-9a-f]{6}$/i;
 
 export function isValidHex(v: string): boolean {
@@ -35,6 +36,22 @@ export function saveAccent(hex: string): void {
   applyAccent(hex);
 }
 
+export function loadBackgroundDensity(): number {
+  try {
+    const stored = localStorage.getItem(BACKGROUND_KEY);
+    if (stored === null) return 0.75;
+    const value = Number(stored);
+    if (Number.isFinite(value) && value >= 0 && value <= 1) return value;
+  } catch { /* storage unavailable */ }
+  return 0.75;
+}
+
+export function saveBackgroundDensity(value: number): void {
+  const density = Math.max(0, Math.min(1, value));
+  try { localStorage.setItem(BACKGROUND_KEY, String(density)); } catch { /* ignore */ }
+  document.documentElement.style.setProperty("--ascii-density", String(density));
+}
+
 /** Read a CSS custom property for canvas/JS use (mirrors ui/src/theme/tokens.ts). */
 export function readVar(name: string, fallback = ""): string {
   return getComputedStyle(document.documentElement).getPropertyValue(name).trim() || fallback;
@@ -44,4 +61,3 @@ export function hexA(hex: string, a: number): string {
   const n = parseInt(hex.slice(1), 16);
   return `rgba(${n >> 16},${(n >> 8) & 255},${n & 255},${a})`;
 }
-

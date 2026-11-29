@@ -140,6 +140,7 @@ export function Segmented<T extends string>({
   label,
   size = "md",
   render,
+  mono = false,
 }: {
   value: T | null;
   options: readonly T[];
@@ -147,6 +148,7 @@ export function Segmented<T extends string>({
   label: string;
   size?: "sm" | "md";
   render?: (v: T) => ReactNode;
+  mono?: boolean;
 }) {
   return (
     <div role="group" aria-label={label} className="inline-flex rounded-[9px] border border-white/8 p-[3px]">
@@ -160,6 +162,7 @@ export function Segmented<T extends string>({
             onClick={() => onChange(o)}
             className={cx(
               "rounded-[5px] font-medium whitespace-nowrap transition-colors duration-100 ease-mech",
+              mono && "font-mono",
               size === "sm" ? "h-5 px-2 text-2xs" : "h-6 px-2.5 text-xs",
               on ? "bg-accent-soft text-fg" : "text-fg-muted hover:text-fg",
               "focus-visible:ring-2 focus-visible:ring-accent",
