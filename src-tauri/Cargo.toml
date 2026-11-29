@@ -20,6 +20,7 @@ serra-capture = { path = "../crates/serra-capture" }
 serra-devices = { path = "../crates/serra-devices" }
 serra-detect = { path = "../crates/serra-detect" }
 serra-scenes = { path = "../crates/serra-scenes" }
+serra-hotkeys = { path = "../crates/serra-hotkeys" }
 serde.workspace = true
 serde_json.workspace = true
 anyhow.workspace = true

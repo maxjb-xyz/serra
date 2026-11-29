@@ -9,6 +9,7 @@ mod detect_state;
 mod devices_state;
 mod dto;
 mod engine;
+mod hotkeys_state;
 mod scenes_state;
 mod settings_state;
 mod state;
@@ -28,6 +29,7 @@ mod app {
     use crate::detect_state::DetectShell;
     use crate::devices_state::DevicesShell;
     use crate::engine::AudioEngine;
+    use crate::hotkeys_state::{HotkeysShell, SAVE_CLIP, SWITCH_SCENE, TOGGLE_MUTE};
     use crate::scenes_state::ScenesShell;
     use crate::settings_state::SettingsShell;
     use crate::state::AudioShell;
@@ -127,6 +129,22 @@ mod app {
                 app.manage(Mutex::new(SettingsShell::load(
                     app.path().app_config_dir()?.join("settings.json"),
                 )?));
+                let hotkey_app = handle.clone();
+                let manager = serra_hotkeys::GlobalHotkeyManager::with_handler(move |id| {
+                    dispatch_hotkey(&hotkey_app, id);
+                })
+                .map_err(anyhow::Error::msg)?;
+                let clip_combo = app
+                    .state::<commands::CaptureState>()
+                    .lock()
+                    .map_err(|_| anyhow::anyhow!("capture state is poisoned"))?
+                    .buffer_state()
+                    .hotkey;
+                app.manage(Mutex::new(HotkeysShell::load(
+                    app.path().app_config_dir()?.join("hotkeys.json"),
+                    clip_combo,
+                    manager,
+                )?));
                 let (game_tx, game_rx) = mpsc::channel();
                 let presets_dir = app.path().resource_dir()?.join("presets");
                 let detector = make_detect_backend();
@@ -142,7 +160,6 @@ mod app {
                 spawn_devices_watcher(handle.clone(), peripheral_rx)?;
                 spawn_game_watcher(handle.clone(), game_rx)?;
                 tray::init(&handle)?;
-                register_hotkeys(&handle);
                 Ok(())
             })
             .on_window_event(|window, event| {
@@ -192,6 +209,8 @@ mod app {
                 commands::scenes_delete,
                 commands::settings_get,
                 commands::settings_set,
+                commands::hotkeys_list,
+                commands::hotkeys_set,
             ])
             .run(tauri::generate_context!())
             .expect("error while running Serra");
@@ -303,8 +322,41 @@ mod app {
             .map(drop)
     }
 
-    /// Placeholder. TODO(milestone-3): clip-save hotkey via serra-hotkeys
-    /// (tauri-plugin-global-shortcut); TODO(milestone-7): user-configurable bindings and conflict
-    /// detection. The UI already shows the intended binding (`BufferState.hotkey`).
-    fn register_hotkeys(_app: &AppHandle) {}
+    fn dispatch_hotkey(app: &AppHandle, id: &str) {
+        match id {
+            SAVE_CLIP => {
+                if let Ok(mut shell) = app.state::<commands::CaptureState>().lock() {
+                    if let Ok(clip) = shell.save_clip(serra_capture::ClipTrigger::Hotkey) {
+                        let _ = app.emit("clip-saved", clip);
+                    }
+                }
+            }
+            TOGGLE_MUTE => {
+                if let Ok(mut shell) = app.state::<commands::Shell>().lock() {
+                    if shell.toggle_mute(crate::dto::Channel::Game).is_ok() {
+                        let _ = app.emit("mixer-changed", shell.snapshot());
+                    }
+                }
+            }
+            SWITCH_SCENE => {
+                if let Ok(mut shell) = app.state::<commands::ScenesState>().lock() {
+                    let current = shell.state();
+                    if !current.scenes.is_empty() {
+                        let index = current
+                            .active
+                            .as_ref()
+                            .and_then(|active| {
+                                current.scenes.iter().position(|scene| &scene.id == active)
+                            })
+                            .map_or(0, |index| (index + 1) % current.scenes.len());
+                        if let Ok(state) = shell.set_active(Some(current.scenes[index].id.clone()))
+                        {
+                            let _ = app.emit("scene-changed", state);
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
 }

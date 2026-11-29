@@ -220,6 +220,12 @@ export interface Settings {
   launchOnStartup: boolean;
 }
 
+export interface HotkeyBinding {
+  id: "save-clip" | "toggle-mute" | "switch-scene";
+  label: string;
+  combo: string;
+}
+
 // ───────────────────────────── events ─────────────────────────────
 
 /** Backend → UI events (Tauri `emit` / `listen`). */

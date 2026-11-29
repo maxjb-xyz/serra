@@ -10,6 +10,7 @@ use crate::dto::{
     meter_frames, AudioEndpoint, Channel, ChannelState, GamePreset, GeneralPreset, MeterFrame,
     MicChain, MicChainPatch, MixerState, MonitorMix, MonitorPatch, SpatialMode,
 };
+use crate::hotkeys_state::HotkeysShell;
 use crate::scenes_state::ScenesShell;
 use crate::settings_state::{Settings, SettingsPatch, SettingsShell};
 use crate::state::AudioShell;
@@ -26,6 +27,7 @@ pub type DevicesState = Mutex<DevicesShell>;
 pub type DetectState = Mutex<DetectShell>;
 pub type ScenesState = Mutex<ScenesShell>;
 pub type SettingsState = Mutex<SettingsShell>;
+pub type HotkeysState = Mutex<HotkeysShell>;
 /// Errors cross IPC as plain strings; the UI's `report()` shows them.
 type CmdResult<T> = Result<T, String>;
 
@@ -351,8 +353,16 @@ pub fn capture_get_buffer(shell: State<'_, CaptureState>) -> CmdResult<serra_cap
 pub fn capture_set_buffer(
     app: AppHandle,
     shell: State<'_, CaptureState>,
+    hotkeys: State<'_, HotkeysState>,
     patch: BufferPatch,
 ) -> CmdResult<serra_capture::BufferState> {
+    if let Some(combo) = &patch.hotkey {
+        hotkeys
+            .lock()
+            .map_err(|_| "hotkey state is poisoned".to_owned())?
+            .set_clip(combo.clone())
+            .map_err(err)?;
+    }
     let state = lock_capture(&shell)?.set_buffer(patch).map_err(err)?;
     emit_event(&app, "buffer-changed", &state);
     Ok(state)
@@ -454,4 +464,27 @@ pub fn settings_get(shell: State<'_, SettingsState>) -> CmdResult<Settings> {
 #[tauri::command]
 pub fn settings_set(shell: State<'_, SettingsState>, patch: SettingsPatch) -> CmdResult<Settings> {
     lock_settings(&shell)?.set(patch).map_err(err)
+}
+
+#[tauri::command]
+pub fn hotkeys_list(
+    shell: State<'_, HotkeysState>,
+) -> CmdResult<Vec<serra_hotkeys::HotkeyBinding>> {
+    Ok(shell
+        .lock()
+        .map_err(|_| "hotkey state is poisoned".to_owned())?
+        .bindings())
+}
+
+#[tauri::command]
+pub fn hotkeys_set(
+    shell: State<'_, HotkeysState>,
+    id: String,
+    combo: String,
+) -> CmdResult<Vec<serra_hotkeys::HotkeyBinding>> {
+    shell
+        .lock()
+        .map_err(|_| "hotkey state is poisoned".to_owned())?
+        .set(&id, combo)
+        .map_err(err)
 }

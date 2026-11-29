@@ -2784,6 +2784,7 @@ dependencies = [
  "serra-capture",
  "serra-detect",
  "serra-devices",
+ "serra-hotkeys",
  "serra-scenes",
  "tauri",
  "tauri-build",
@@ -2840,6 +2841,7 @@ dependencies = [
 name = "serra-hotkeys"
 version = "0.1.0"
 dependencies = [
+ "serde",
  "windows 0.58.0",
 ]
 

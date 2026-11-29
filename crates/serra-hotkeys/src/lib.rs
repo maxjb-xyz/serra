@@ -2,7 +2,8 @@
 
 use std::fmt;
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq, serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct HotkeyBinding {
     pub id: String,
     pub label: String,
@@ -120,6 +121,9 @@ impl GlobalHotkeyManager {
     pub fn new() -> Result<Self, String> {
         Ok(Self::default())
     }
+    pub fn with_handler(_handler: impl Fn(&str) + Send + Sync + 'static) -> Result<Self, String> {
+        Self::new()
+    }
     pub fn register(&mut self, binding: &HotkeyBinding) -> Result<(), String> {
         self.unregister(&binding.id)?;
         self.registered.push(binding.clone());
@@ -135,46 +139,141 @@ impl GlobalHotkeyManager {
 mod platform {
     use super::{normalize_combo, HotkeyBinding};
     use std::collections::HashMap;
+    use std::sync::{mpsc, Arc};
+    use std::thread::JoinHandle;
+    use windows::Win32::Foundation::{LPARAM, WPARAM};
+    use windows::Win32::System::Threading::GetCurrentThreadId;
     use windows::Win32::UI::Input::KeyboardAndMouse::{
         RegisterHotKey, UnregisterHotKey, HOT_KEY_MODIFIERS, MOD_ALT, MOD_CONTROL, MOD_SHIFT, VK_F1,
     };
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GetMessageW, PostThreadMessageW, MSG, WM_APP, WM_HOTKEY,
+    };
 
-    #[derive(Debug, Default)]
+    const COMMAND_MESSAGE: u32 = WM_APP + 37;
+
+    enum Command {
+        Register(HotkeyBinding, mpsc::Sender<Result<(), String>>),
+        Unregister(String, mpsc::Sender<Result<(), String>>),
+        Stop,
+    }
+
+    #[derive(Debug)]
     pub struct GlobalHotkeyManager {
-        ids: HashMap<String, i32>,
-        next_id: i32,
+        thread_id: u32,
+        commands: mpsc::Sender<Command>,
+        worker: Option<JoinHandle<()>>,
     }
 
     impl GlobalHotkeyManager {
         pub fn new() -> Result<Self, String> {
+            Self::with_handler(|_| {})
+        }
+        pub fn with_handler(
+            handler: impl Fn(&str) + Send + Sync + 'static,
+        ) -> Result<Self, String> {
+            let (commands, receiver) = mpsc::channel();
+            let (ready_tx, ready_rx) = mpsc::channel();
+            let worker = std::thread::Builder::new()
+                .name("serra-hotkeys".into())
+                .spawn(move || worker(receiver, ready_tx, Arc::new(handler)))
+                .map_err(|error| error.to_string())?;
+            let thread_id = ready_rx.recv().map_err(|error| error.to_string())?;
             Ok(Self {
-                ids: HashMap::new(),
-                next_id: 1,
+                thread_id,
+                commands,
+                worker: Some(worker),
             })
         }
         pub fn register(&mut self, binding: &HotkeyBinding) -> Result<(), String> {
-            self.unregister(&binding.id)?;
-            let (modifiers, key) = parse_windows_combo(&binding.combo)?;
-            let id = self.next_id;
-            self.next_id += 1;
-            unsafe { RegisterHotKey(None, id, modifiers, key) }
-                .map_err(|error| format!("could not register {}: {error}", binding.combo))?;
-            self.ids.insert(binding.id.clone(), id);
-            Ok(())
+            let (tx, rx) = mpsc::channel();
+            self.commands
+                .send(Command::Register(binding.clone(), tx))
+                .map_err(|error| error.to_string())?;
+            self.wake()?;
+            rx.recv().map_err(|error| error.to_string())?
         }
         pub fn unregister(&mut self, id: &str) -> Result<(), String> {
-            if let Some(native_id) = self.ids.remove(id) {
-                unsafe { UnregisterHotKey(None, native_id) }
-                    .map_err(|error| format!("could not unregister hotkey: {error}"))?;
-            }
-            Ok(())
+            let (tx, rx) = mpsc::channel();
+            self.commands
+                .send(Command::Unregister(id.to_owned(), tx))
+                .map_err(|error| error.to_string())?;
+            self.wake()?;
+            rx.recv().map_err(|error| error.to_string())?
+        }
+        fn wake(&self) -> Result<(), String> {
+            unsafe { PostThreadMessageW(self.thread_id, COMMAND_MESSAGE, WPARAM(0), LPARAM(0)) }
+                .map_err(|error| error.to_string())
         }
     }
 
     impl Drop for GlobalHotkeyManager {
         fn drop(&mut self) {
-            for id in self.ids.values() {
-                let _ = unsafe { UnregisterHotKey(None, *id) };
+            let _ = self.commands.send(Command::Stop);
+            let _ = self.wake();
+            if let Some(worker) = self.worker.take() {
+                let _ = worker.join();
+            }
+        }
+    }
+
+    fn worker(
+        receiver: mpsc::Receiver<Command>,
+        ready: mpsc::Sender<u32>,
+        handler: Arc<dyn Fn(&str) + Send + Sync>,
+    ) {
+        let _ = ready.send(unsafe { GetCurrentThreadId() });
+        let mut ids = HashMap::<String, i32>::new();
+        let mut reverse = HashMap::<i32, String>::new();
+        let mut next_id = 1;
+        loop {
+            let mut message = MSG::default();
+            if unsafe { GetMessageW(&mut message, None, 0, 0) }.0 <= 0 {
+                break;
+            }
+            if message.message == WM_HOTKEY {
+                if let Some(id) = reverse.get(&(message.wParam.0 as i32)) {
+                    handler(id);
+                }
+            } else if message.message == COMMAND_MESSAGE {
+                while let Ok(command) = receiver.try_recv() {
+                    match command {
+                        Command::Register(binding, response) => {
+                            if let Some(old) = ids.remove(&binding.id) {
+                                reverse.remove(&old);
+                                let _ = unsafe { UnregisterHotKey(None, old) };
+                            }
+                            let result =
+                                parse_windows_combo(&binding.combo).and_then(|(modifiers, key)| {
+                                    unsafe { RegisterHotKey(None, next_id, modifiers, key) }
+                                        .map_err(|error| {
+                                            format!("could not register {}: {error}", binding.combo)
+                                        })?;
+                                    ids.insert(binding.id.clone(), next_id);
+                                    reverse.insert(next_id, binding.id);
+                                    next_id += 1;
+                                    Ok(())
+                                });
+                            let _ = response.send(result);
+                        }
+                        Command::Unregister(id, response) => {
+                            let result = if let Some(native_id) = ids.remove(&id) {
+                                reverse.remove(&native_id);
+                                unsafe { UnregisterHotKey(None, native_id) }
+                                    .map_err(|error| error.to_string())
+                            } else {
+                                Ok(())
+                            };
+                            let _ = response.send(result);
+                        }
+                        Command::Stop => {
+                            for id in ids.values() {
+                                let _ = unsafe { UnregisterHotKey(None, *id) };
+                            }
+                            return;
+                        }
+                    }
+                }
             }
         }
     }

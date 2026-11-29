@@ -57,12 +57,15 @@ pub struct BufferPatch {
 
 pub struct CaptureShell {
     backend: Box<dyn CaptureBackend + Send>,
+    hotkey: String,
 }
 
 impl CaptureShell {
     pub fn new(backend: impl CaptureBackend + Send + 'static) -> Self {
+        let hotkey = backend.buffer_state().hotkey;
         Self {
             backend: Box::new(backend),
+            hotkey,
         }
     }
 
@@ -100,20 +103,15 @@ impl CaptureShell {
     }
 
     pub fn buffer_state(&self) -> BufferState {
-        self.backend.buffer_state()
+        let mut state = self.backend.buffer_state();
+        state.hotkey.clone_from(&self.hotkey);
+        state
     }
 
     pub fn set_buffer(&mut self, patch: BufferPatch) -> Result<BufferState> {
-        let current = self.backend.buffer_state();
+        let current = self.buffer_state();
         if patch.filled_secs.is_some() {
             bail!("filledSecs is read-only");
-        }
-        if patch
-            .hotkey
-            .as_ref()
-            .is_some_and(|value| value != &current.hotkey)
-        {
-            bail!("changing the capture hotkey is not supported by serra-capture yet");
         }
         if patch
             .save_path
@@ -126,6 +124,9 @@ impl CaptureShell {
         let length = patch.length_secs.unwrap_or(current.length_secs);
         let encoder = patch.encoder.unwrap_or(current.encoder);
         let armed = patch.armed.unwrap_or(current.armed);
+        if let Some(hotkey) = patch.hotkey {
+            self.hotkey = hotkey;
+        }
         let configuration_changed = length != current.length_secs || encoder != current.encoder;
         if armed {
             if !current.armed || configuration_changed {
@@ -139,7 +140,7 @@ impl CaptureShell {
             self.backend.start_buffer(length, encoder)?;
             self.backend.stop_buffer()?;
         }
-        Ok(self.backend.buffer_state())
+        Ok(self.buffer_state())
     }
 }
 

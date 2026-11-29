@@ -28,6 +28,7 @@ import type {
   GamePreset,
   GamePresetId,
   GeneralPreset,
+  HotkeyBinding,
   MeterFrame,
   MicChain,
   MixerState,
@@ -219,6 +220,12 @@ export const getSettings = (): Promise<Settings> => backend("settings_get", unde
 /** `settings_set` */
 export const setSettings = (patch: Partial<Settings>): Promise<Settings> =>
   backend("settings_set", { patch }, () => mock.setSettings(patch));
+
+/** Conflict-aware global bindings. Save-clip remains capture-owned. */
+export const listHotkeys = (): Promise<HotkeyBinding[]> =>
+  backend("hotkeys_list", undefined, mock.listHotkeys);
+export const setHotkey = (id: HotkeyBinding["id"], combo: string): Promise<HotkeyBinding[]> =>
+  backend("hotkeys_set", { id, combo }, () => mock.setHotkey(id, combo));
 
 // ───────────────────────────── Events ─────────────────────────────
 
