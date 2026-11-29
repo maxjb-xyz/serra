@@ -4,6 +4,7 @@
 // On Linux only the platform-neutral glue is built (see Cargo.toml); outside tests nothing calls it.
 #![cfg_attr(target_os = "linux", allow(dead_code))]
 
+mod capture_state;
 mod dto;
 mod engine;
 mod state;
@@ -18,6 +19,7 @@ pub use app::run;
 
 #[cfg(not(target_os = "linux"))]
 mod app {
+    use crate::capture_state::CaptureShell;
     use crate::commands::{self, MeterStreams};
     use crate::engine::AudioEngine;
     use crate::state::AudioShell;
@@ -37,6 +39,41 @@ mod app {
         Ok(serra_audio::MockBackend::default())
     }
 
+    #[cfg(not(windows))]
+    fn make_capture_backend() -> serra_capture::MockCaptureBackend {
+        serra_capture::MockCaptureBackend::default()
+    }
+
+    /// WGC needs the user to choose the window/monitor it will capture. The capture crate owns
+    /// frame delivery; the shell only supplies the picker result and user-facing paths.
+    #[cfg(windows)]
+    fn make_capture_backend(app: &tauri::App) -> anyhow::Result<serra_capture::WgcCaptureBackend> {
+        use anyhow::{anyhow, Context};
+        use windows::core::Interface;
+        use windows::Graphics::Capture::GraphicsCapturePicker;
+        use windows::Win32::Foundation::HWND;
+        use windows::Win32::UI::Shell::IInitializeWithWindow;
+
+        let window = app
+            .get_webview_window(tray::MAIN_WINDOW)
+            .context("main window is unavailable for the capture picker")?;
+        let native = window.hwnd()?;
+        let picker = GraphicsCapturePicker::new()?;
+        let initialize: IInitializeWithWindow = picker.cast()?;
+        // The picker is a WinRT object hosted by a Win32 Tauri window.
+        unsafe { initialize.Initialize(HWND(native.0))? };
+        let item = picker
+            .PickSingleItemAsync()?
+            .get()
+            .map_err(|error| anyhow!("no capture target was selected: {error}"))?;
+        let save_path = app.path().video_dir()?.join("Serra");
+        Ok(serra_capture::WgcCaptureBackend::new(
+            item,
+            save_path,
+            "Ctrl+Shift+F10".to_owned(),
+        ))
+    }
+
     pub fn run() {
         tauri::Builder::default()
             .manage(MeterStreams::default())
@@ -49,6 +86,10 @@ mod app {
                 });
                 let engine = AudioEngine::spawn(make_backend, on_change)?;
                 app.manage(Mutex::new(AudioShell::new(engine)));
+                #[cfg(not(windows))]
+                app.manage(Mutex::new(CaptureShell::new(make_capture_backend())));
+                #[cfg(windows)]
+                app.manage(Mutex::new(CaptureShell::new(make_capture_backend(app)?)));
                 spawn_device_watcher(handle.clone(), change_rx)?;
                 tray::init(&handle)?;
                 register_hotkeys(&handle);
@@ -80,6 +121,14 @@ mod app {
                 commands::presets_apply_game,
                 commands::audio_subscribe_meters,
                 commands::audio_unsubscribe_meters,
+                commands::capture_list_clips,
+                commands::capture_save_clip,
+                commands::capture_delete_clip,
+                commands::capture_rename_clip,
+                commands::capture_export_clip,
+                commands::capture_open_clip,
+                commands::capture_get_buffer,
+                commands::capture_set_buffer,
             ])
             .run(tauri::generate_context!())
             .expect("error while running Serra");

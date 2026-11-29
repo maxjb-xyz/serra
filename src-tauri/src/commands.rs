@@ -4,6 +4,7 @@
 //! Only Sound (serra-audio) is wired. Detect / clips / devices / scenes / settings commands land
 //! with their crates (milestones 2–5, 7); until then the UI serves those from its mock.
 
+use crate::capture_state::{BufferPatch, CaptureShell, ClipDto};
 use crate::dto::{
     meter_frames, AudioEndpoint, Channel, ChannelState, GamePreset, GeneralPreset, MeterFrame,
     MicChain, MicChainPatch, MixerState, MonitorMix, MonitorPatch, SpatialMode,
@@ -17,6 +18,7 @@ use tauri::ipc::Channel as IpcChannel;
 use tauri::{AppHandle, Emitter, State};
 
 pub type Shell = Mutex<AudioShell>;
+pub type CaptureState = Mutex<CaptureShell>;
 /// Errors cross IPC as plain strings; the UI's `report()` shows them.
 type CmdResult<T> = Result<T, String>;
 
@@ -28,6 +30,18 @@ fn lock<'a>(shell: &'a State<'_, Shell>) -> CmdResult<MutexGuard<'a, AudioShell>
 
 fn err(error: anyhow::Error) -> String {
     format!("{error:#}")
+}
+
+fn lock_capture<'a>(shell: &'a State<'_, CaptureState>) -> CmdResult<MutexGuard<'a, CaptureShell>> {
+    shell
+        .lock()
+        .map_err(|_| "capture state is poisoned (a previous command panicked)".to_owned())
+}
+
+fn emit_event<T: serde::Serialize + Clone>(app: &AppHandle, name: &str, payload: &T) {
+    if let Err(error) = app.emit(name, payload) {
+        eprintln!("serra: failed to emit {name}: {error}");
+    }
 }
 
 /// Emits `mixer-changed` so every view picks up a mix change it didn't initiate.
@@ -193,4 +207,98 @@ pub fn audio_unsubscribe_meters(streams: State<'_, MeterStreams>, id: u32) -> Cm
         stop.store(true, Ordering::Relaxed);
     }
     Ok(())
+}
+
+// ───────────────────────────── capture ─────────────────────────────
+
+#[tauri::command]
+pub fn capture_list_clips(shell: State<'_, CaptureState>) -> CmdResult<Vec<ClipDto>> {
+    lock_capture(&shell)?.list_clips().map_err(err)
+}
+
+#[tauri::command]
+pub fn capture_save_clip(
+    app: AppHandle,
+    shell: State<'_, CaptureState>,
+    trigger: serra_capture::ClipTrigger,
+) -> CmdResult<ClipDto> {
+    let clip = lock_capture(&shell)?.save_clip(trigger).map_err(err)?;
+    emit_event(&app, "clip-saved", &clip);
+    Ok(clip)
+}
+
+#[tauri::command]
+pub fn capture_delete_clip(
+    shell: State<'_, CaptureState>,
+    id: serra_capture::ClipId,
+) -> CmdResult<Vec<ClipDto>> {
+    lock_capture(&shell)?.delete_clip(id).map_err(err)
+}
+
+#[tauri::command]
+pub fn capture_rename_clip(
+    shell: State<'_, CaptureState>,
+    id: serra_capture::ClipId,
+    title: String,
+) -> CmdResult<Vec<ClipDto>> {
+    lock_capture(&shell)?.rename_clip(id, title).map_err(err)
+}
+
+#[tauri::command]
+pub fn capture_export_clip(
+    shell: State<'_, CaptureState>,
+    id: serra_capture::ClipId,
+    format: serra_capture::ExportFormat,
+) -> CmdResult<std::path::PathBuf> {
+    lock_capture(&shell)?.export_clip(id, format).map_err(err)
+}
+
+#[tauri::command]
+pub fn capture_open_clip(
+    shell: State<'_, CaptureState>,
+    id: serra_capture::ClipId,
+    reveal: bool,
+) -> CmdResult<()> {
+    let path = lock_capture(&shell)?.clip_path(&id).map_err(err)?;
+    #[cfg(windows)]
+    let mut command = if reveal {
+        let mut command = std::process::Command::new("explorer.exe");
+        command.arg(format!("/select,{}", path.display()));
+        command
+    } else {
+        let mut command = std::process::Command::new("cmd.exe");
+        command.args(["/C", "start", ""]).arg(&path);
+        command
+    };
+    #[cfg(not(windows))]
+    let mut command = {
+        let target = if reveal {
+            path.parent().unwrap_or(&path)
+        } else {
+            &path
+        };
+        let mut command = std::process::Command::new("xdg-open");
+        command.arg(target);
+        command
+    };
+    command
+        .spawn()
+        .map(drop)
+        .map_err(|error| format!("failed to open {}: {error}", path.display()))
+}
+
+#[tauri::command]
+pub fn capture_get_buffer(shell: State<'_, CaptureState>) -> CmdResult<serra_capture::BufferState> {
+    Ok(lock_capture(&shell)?.buffer_state())
+}
+
+#[tauri::command]
+pub fn capture_set_buffer(
+    app: AppHandle,
+    shell: State<'_, CaptureState>,
+    patch: BufferPatch,
+) -> CmdResult<serra_capture::BufferState> {
+    let state = lock_capture(&shell)?.set_buffer(patch).map_err(err)?;
+    emit_event(&app, "buffer-changed", &state);
+    Ok(state)
 }
