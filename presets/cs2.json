@@ -1,0 +1,21 @@
+{
+  "game_id": "cs2",
+  "channel_eq": {
+    "game": {
+      "name": "CS2 Footsteps",
+      "bands": [
+        { "freq_hz": 100.0, "gain_db": -3.0, "q": 0.8 },
+        { "freq_hz": 2200.0, "gain_db": 3.0, "q": 1.0 },
+        { "freq_hz": 4800.0, "gain_db": 2.5, "q": 1.1 }
+      ]
+    },
+    "chat": {
+      "name": "CS2 Comms",
+      "bands": [
+        { "freq_hz": 160.0, "gain_db": -2.0, "q": 0.8 },
+        { "freq_hz": 2000.0, "gain_db": 2.0, "q": 1.0 }
+      ]
+    }
+  },
+  "spatial_enabled": false
+}
