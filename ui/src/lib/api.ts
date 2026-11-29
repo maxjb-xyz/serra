@@ -227,6 +227,10 @@ export const listHotkeys = (): Promise<HotkeyBinding[]> =>
 export const setHotkey = (id: HotkeyBinding["id"], combo: string): Promise<HotkeyBinding[]> =>
   backend("hotkeys_set", { id, combo }, () => mock.setHotkey(id, combo));
 
+/** Mirrors persisted performance preferences into the shell's runtime game watcher. */
+export const configurePerformance = (settings: Pick<Settings, "minimizeToTrayInGame" | "holdNotificationsInGame" | "showTrayPill">): Promise<void> =>
+  inShell ? invoke("performance_configure", { settings }) : Promise.resolve();
+
 // ───────────────────────────── Events ─────────────────────────────
 
 /** Events the Rust shell emits today. The rest still come from the mock. */

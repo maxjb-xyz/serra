@@ -2,6 +2,8 @@ import { useEffect } from "react";
 import { HashRouter, Route, Routes } from "react-router";
 import { AppShell } from "./components/AppShell";
 import { DevPanel } from "./components/DevPanel";
+import { FirstRun } from "./components/FirstRun";
+import { PerformanceBridge } from "./components/PerformanceBridge";
 import { Clips } from "./pages/Clips";
 import { Dashboard } from "./pages/Dashboard";
 import { Devices } from "./pages/Devices";
@@ -30,6 +32,7 @@ function GlobalKeys() {
 function AppRoutes() {
   return <>
     <GlobalKeys />
+    <PerformanceBridge />
     <Routes>
       <Route element={<AppShell />}>
         <Route index element={<Dashboard />} />
@@ -42,6 +45,7 @@ function AppRoutes() {
       </Route>
     </Routes>
     <DevPanel />
+    <FirstRun />
   </>;
 }
 

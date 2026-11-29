@@ -211,6 +211,8 @@ export interface SceneState {
 // ───────────────────────────── settings (shell) ─────────────────────────────
 
 export interface Settings {
+  /** First-run setup has been acknowledged. Persisted by the Settings owner. */
+  firstRunCompleted: boolean;
   minimizeToTrayInGame: boolean;
   holdNotificationsInGame: boolean;
   showTrayPill: boolean;
