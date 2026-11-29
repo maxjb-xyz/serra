@@ -10,6 +10,7 @@ mod devices_state;
 mod dto;
 mod engine;
 mod scenes_state;
+mod settings_state;
 mod state;
 
 #[cfg(not(target_os = "linux"))]
@@ -28,6 +29,7 @@ mod app {
     use crate::devices_state::DevicesShell;
     use crate::engine::AudioEngine;
     use crate::scenes_state::ScenesShell;
+    use crate::settings_state::SettingsShell;
     use crate::state::AudioShell;
     use crate::tray;
     use serra_audio::{DeviceChange, DeviceChangeCallback};
@@ -122,6 +124,9 @@ mod app {
                 })?;
                 app.manage(Mutex::new(devices));
                 app.manage(Mutex::new(ScenesShell::default()));
+                app.manage(Mutex::new(SettingsShell::load(
+                    app.path().app_config_dir()?.join("settings.json"),
+                )?));
                 let (game_tx, game_rx) = mpsc::channel();
                 let presets_dir = app.path().resource_dir()?.join("presets");
                 let detector = make_detect_backend();
@@ -185,6 +190,8 @@ mod app {
                 commands::scenes_update,
                 commands::scenes_create,
                 commands::scenes_delete,
+                commands::settings_get,
+                commands::settings_set,
             ])
             .run(tauri::generate_context!())
             .expect("error while running Serra");

@@ -11,6 +11,7 @@ use crate::dto::{
     MicChain, MicChainPatch, MixerState, MonitorMix, MonitorPatch, SpatialMode,
 };
 use crate::scenes_state::ScenesShell;
+use crate::settings_state::{Settings, SettingsPatch, SettingsShell};
 use crate::state::AudioShell;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
@@ -24,6 +25,7 @@ pub type CaptureState = Mutex<CaptureShell>;
 pub type DevicesState = Mutex<DevicesShell>;
 pub type DetectState = Mutex<DetectShell>;
 pub type ScenesState = Mutex<ScenesShell>;
+pub type SettingsState = Mutex<SettingsShell>;
 /// Errors cross IPC as plain strings; the UI's `report()` shows them.
 type CmdResult<T> = Result<T, String>;
 
@@ -59,6 +61,14 @@ fn lock_scenes<'a>(shell: &'a State<'_, ScenesState>) -> CmdResult<MutexGuard<'a
     shell
         .lock()
         .map_err(|_| "scenes state is poisoned (a previous command panicked)".to_owned())
+}
+
+fn lock_settings<'a>(
+    shell: &'a State<'_, SettingsState>,
+) -> CmdResult<MutexGuard<'a, SettingsShell>> {
+    shell
+        .lock()
+        .map_err(|_| "settings state is poisoned (a previous command panicked)".to_owned())
 }
 
 fn emit_event<T: serde::Serialize + Clone>(app: &AppHandle, name: &str, payload: &T) {
@@ -432,4 +442,16 @@ pub fn scenes_delete(
     let state = lock_scenes(&shell)?.delete(id).map_err(err)?;
     emit_event(&app, "scene-changed", &state);
     Ok(state)
+}
+
+// ───────────────────────────── settings ─────────────────────────────
+
+#[tauri::command]
+pub fn settings_get(shell: State<'_, SettingsState>) -> CmdResult<Settings> {
+    Ok(lock_settings(&shell)?.get())
+}
+
+#[tauri::command]
+pub fn settings_set(shell: State<'_, SettingsState>, patch: SettingsPatch) -> CmdResult<Settings> {
+    lock_settings(&shell)?.set(patch).map_err(err)
 }

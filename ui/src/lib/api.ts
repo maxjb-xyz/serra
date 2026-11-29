@@ -3,8 +3,7 @@
  *
  * Inside the Tauri shell, wired backend calls go over real IPC: `invoke()` to the
  * `#[tauri::command]`s in src-tauri/src/commands.rs (names in the comments below), meters over a
- * Tauri `Channel`, and backend events via `listen()`. Settings remain served by the in-memory mock
- * (./mock), marked with the milestone that wires it.
+ * Tauri `Channel`, and backend events via `listen()`.
  *
  * Outside the shell (plain browser, `npm run dev`) everything falls back to the mock, so UI work
  * doesn't need the Rust side running.
@@ -215,12 +214,11 @@ export const deleteScene = (id: SceneId): Promise<SceneState> =>
   backend("scenes_delete", { id }, () => mock.deleteScene(id));
 
 // ───────────────────────────── Settings (shell) ─────────────────────────────
-// TODO(milestone-7): persist in src-tauri alongside in-game behavior. Mock until then.
-
 /** `settings_get` */
-export const getSettings = (): Promise<Settings> => call(mock.getSettings);
+export const getSettings = (): Promise<Settings> => backend("settings_get", undefined, mock.getSettings);
 /** `settings_set` */
-export const setSettings = (patch: Partial<Settings>): Promise<Settings> => call(() => mock.setSettings(patch));
+export const setSettings = (patch: Partial<Settings>): Promise<Settings> =>
+  backend("settings_set", { patch }, () => mock.setSettings(patch));
 
 // ───────────────────────────── Events ─────────────────────────────
 
