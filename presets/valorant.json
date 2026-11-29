@@ -1,0 +1,21 @@
+{
+  "game_id": "valorant",
+  "channel_eq": {
+    "game": {
+      "name": "Valorant Footsteps",
+      "bands": [
+        { "freq_hz": 120.0, "gain_db": -2.5, "q": 0.8 },
+        { "freq_hz": 2500.0, "gain_db": 3.5, "q": 1.1 },
+        { "freq_hz": 5500.0, "gain_db": 2.0, "q": 0.9 }
+      ]
+    },
+    "chat": {
+      "name": "Valorant Comms",
+      "bands": [
+        { "freq_hz": 180.0, "gain_db": -1.5, "q": 0.8 },
+        { "freq_hz": 1800.0, "gain_db": 2.5, "q": 1.0 }
+      ]
+    }
+  },
+  "spatial_enabled": true
+}
