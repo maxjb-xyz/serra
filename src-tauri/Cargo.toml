@@ -18,12 +18,11 @@ tauri-build = { version = "2", features = [] }
 serra-audio = { path = "../crates/serra-audio" }
 serra-capture = { path = "../crates/serra-capture" }
 serra-devices = { path = "../crates/serra-devices" }
+serra-detect = { path = "../crates/serra-detect" }
 serra-scenes = { path = "../crates/serra-scenes" }
 serde.workspace = true
-anyhow.workspace = true
-
-[dev-dependencies]
 serde_json.workspace = true
+anyhow.workspace = true
 
 # The webview shell itself. Linux is out of scope for v1 ("Linux later") and Tauri on Linux needs
 # system WebKitGTK/GTK dev packages that neither the dev sandbox nor CI's Linux check job installs,

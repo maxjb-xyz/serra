@@ -1,9 +1,10 @@
 //! `#[tauri::command]` handlers — thin wrappers over [`AudioShell`]. Names match the comments in
 //! `ui/src/lib/api.ts`. Arguments arrive camelCase from JS and are mapped to snake_case by Tauri.
 //!
-//! Sound, clips, devices, and scenes are wired. Detect and settings remain mock-backed in the UI.
+//! Sound, detect, clips, devices, and scenes are wired. Settings remain mock-backed in the UI.
 
 use crate::capture_state::{BufferPatch, CaptureShell, ClipDto};
+use crate::detect_state::{ActiveGamePreset, DetectShell, DetectedGameDto};
 use crate::devices_state::{DevicePatch, DevicesShell};
 use crate::dto::{
     meter_frames, AudioEndpoint, Channel, ChannelState, GamePreset, GeneralPreset, MeterFrame,
@@ -21,6 +22,7 @@ use tauri::{AppHandle, Emitter, State};
 pub type Shell = Mutex<AudioShell>;
 pub type CaptureState = Mutex<CaptureShell>;
 pub type DevicesState = Mutex<DevicesShell>;
+pub type DetectState = Mutex<DetectShell>;
 pub type ScenesState = Mutex<ScenesShell>;
 /// Errors cross IPC as plain strings; the UI's `report()` shows them.
 type CmdResult<T> = Result<T, String>;
@@ -45,6 +47,12 @@ fn lock_devices<'a>(shell: &'a State<'_, DevicesState>) -> CmdResult<MutexGuard<
     shell
         .lock()
         .map_err(|_| "devices state is poisoned (a previous command panicked)".to_owned())
+}
+
+fn lock_detect<'a>(shell: &'a State<'_, DetectState>) -> CmdResult<MutexGuard<'a, DetectShell>> {
+    shell
+        .lock()
+        .map_err(|_| "detect state is poisoned (a previous command panicked)".to_owned())
 }
 
 fn lock_scenes<'a>(shell: &'a State<'_, ScenesState>) -> CmdResult<MutexGuard<'a, ScenesShell>> {
@@ -222,6 +230,28 @@ pub fn audio_unsubscribe_meters(streams: State<'_, MeterStreams>, id: u32) -> Cm
         stop.store(true, Ordering::Relaxed);
     }
     Ok(())
+}
+
+// ───────────────────────────── detect ─────────────────────────────
+
+#[tauri::command]
+pub fn detect_catalog(shell: State<'_, DetectState>) -> CmdResult<Vec<DetectedGameDto>> {
+    Ok(lock_detect(&shell)?.catalog())
+}
+
+#[tauri::command]
+pub fn detect_active_game(shell: State<'_, DetectState>) -> CmdResult<Option<ActiveGamePreset>> {
+    lock_detect(&shell)?.active_game().map_err(err)
+}
+
+#[tauri::command]
+pub fn detect_dismiss_preset(
+    app: AppHandle,
+    shell: State<'_, DetectState>,
+) -> CmdResult<Option<ActiveGamePreset>> {
+    let active = lock_detect(&shell)?.dismiss().map_err(err)?;
+    emit_event(&app, "game-preset-changed", &active);
+    Ok(active)
 }
 
 // ───────────────────────────── capture ─────────────────────────────

@@ -5,6 +5,7 @@
 #![cfg_attr(target_os = "linux", allow(dead_code))]
 
 mod capture_state;
+mod detect_state;
 mod devices_state;
 mod dto;
 mod engine;
@@ -23,12 +24,14 @@ pub use app::run;
 mod app {
     use crate::capture_state::CaptureShell;
     use crate::commands::{self, MeterStreams};
+    use crate::detect_state::DetectShell;
     use crate::devices_state::DevicesShell;
     use crate::engine::AudioEngine;
     use crate::scenes_state::ScenesShell;
     use crate::state::AudioShell;
     use crate::tray;
     use serra_audio::{DeviceChange, DeviceChangeCallback};
+    use serra_detect::GameDetector;
     use std::sync::{mpsc, Arc, Mutex};
     use std::time::Duration;
     use tauri::{AppHandle, Emitter, Manager, WindowEvent};
@@ -55,6 +58,15 @@ mod app {
     #[cfg(not(windows))]
     fn make_devices_backend() -> serra_devices::Result<serra_devices::MockDeviceBackend> {
         Ok(serra_devices::MockDeviceBackend::default())
+    }
+
+    #[cfg(windows)]
+    fn make_detect_backend() -> serra_detect::WindowsProcessWatcher {
+        serra_detect::WindowsProcessWatcher::default()
+    }
+    #[cfg(not(windows))]
+    fn make_detect_backend() -> serra_detect::MockProcessWatcher {
+        serra_detect::MockProcessWatcher::default()
     }
 
     /// WGC needs the user to choose the window/monitor it will capture. The capture crate owns
@@ -110,8 +122,20 @@ mod app {
                 })?;
                 app.manage(Mutex::new(devices));
                 app.manage(Mutex::new(ScenesShell::default()));
+                let (game_tx, game_rx) = mpsc::channel();
+                let presets_dir = app.path().resource_dir()?.join("presets");
+                let detector = make_detect_backend();
+                detector.subscribe(move |event| {
+                    let _ = game_tx.send(event);
+                })?;
+                app.manage(Mutex::new(DetectShell::new(
+                    detector,
+                    serra_detect::starter_catalog(),
+                    presets_dir,
+                )));
                 spawn_device_watcher(handle.clone(), change_rx)?;
                 spawn_devices_watcher(handle.clone(), peripheral_rx)?;
+                spawn_game_watcher(handle.clone(), game_rx)?;
                 tray::init(&handle)?;
                 register_hotkeys(&handle);
                 Ok(())
@@ -152,6 +176,9 @@ mod app {
                 commands::capture_set_buffer,
                 commands::devices_list,
                 commands::devices_update,
+                commands::detect_catalog,
+                commands::detect_active_game,
+                commands::detect_dismiss_preset,
                 commands::scenes_get,
                 commands::scenes_toggle,
                 commands::scenes_set_active,
@@ -213,6 +240,57 @@ mod app {
                         }
                         Err(error) => eprintln!("serra: peripheral refresh failed: {error}"),
                     }
+                }
+            })
+            .map(drop)
+    }
+
+    /// Applies a matching factory preset when the process watcher reports a launch/foreground
+    /// change, then broadcasts both the mixer and detect state.
+    fn spawn_game_watcher(
+        app: AppHandle,
+        changes: mpsc::Receiver<serra_detect::DetectionEvent>,
+    ) -> std::io::Result<()> {
+        std::thread::Builder::new()
+            .name("serra-game-watcher".into())
+            .spawn(move || {
+                while let Ok(event) = changes.recv() {
+                    let detect_shell = app.state::<commands::DetectState>();
+                    let update = match detect_shell.lock() {
+                        Ok(mut shell) => shell.handle_event(event),
+                        Err(_) => break,
+                    };
+                    let (active, preset) = match update {
+                        Ok(update) => update,
+                        Err(error) => {
+                            eprintln!("serra: game detection update failed: {error:#}");
+                            continue;
+                        }
+                    };
+                    let mut active = active;
+                    // Settings persistence lands in milestone 7; until then the documented default
+                    // is auto-apply on.
+                    if let Some(preset) = preset {
+                        let game_id = preset.game_id.clone();
+                        let audio_shell = app.state::<commands::Shell>();
+                        let mixer = match audio_shell.lock() {
+                            Ok(mut shell) => shell.apply_game_preset(preset),
+                            Err(_) => break,
+                        };
+                        match mixer {
+                            Ok(mixer) => {
+                                let detect = app.state::<commands::DetectState>();
+                                if let Ok(mut detect) = detect.lock() {
+                                    active = detect.mark_auto_applied(&game_id);
+                                }
+                                let _ = app.emit("mixer-changed", mixer);
+                            }
+                            Err(error) => {
+                                eprintln!("serra: game preset auto-apply failed: {error:#}")
+                            }
+                        }
+                    }
+                    let _ = app.emit("game-preset-changed", active);
                 }
             })
             .map(drop)
