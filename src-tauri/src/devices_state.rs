@@ -143,13 +143,13 @@ impl DevicesShell {
         }
         if let Some(lighting) = patch.lighting.clone() {
             #[cfg(windows)]
-            if let Some(controller_id) = open_rgb_id(&id) {
+            if let Some(controller_id) = open_rgb_id(id) {
                 let client = self.open_rgb.as_mut().ok_or_else(|| {
                     serra_devices::Error::Unsupported("OpenRGB server is unavailable".into())
                 })?;
                 client.set_lighting(controller_id, &lighting)?;
             } else {
-                self.driver.set_lighting(&id, lighting)?;
+                self.driver.set_lighting(id, lighting)?;
             }
             #[cfg(not(windows))]
             self.driver.set_lighting(id, lighting)?;
