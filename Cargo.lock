@@ -94,6 +94,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "serra-capture"
+version = "0.1.0"
+
+[[package]]
+name = "serra-detect"
+version = "0.1.0"
+
+[[package]]
+name = "serra-devices"
+version = "0.1.0"
+
+[[package]]
+name = "serra-hotkeys"
+version = "0.1.0"
+
+[[package]]
+name = "serra-scenes"
+version = "0.1.0"
+
+[[package]]
 name = "syn"
 version = "2.0.119"
 source = "registry+https://github.com/rust-lang/crates.io-index"
