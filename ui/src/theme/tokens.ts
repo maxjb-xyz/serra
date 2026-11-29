@@ -7,16 +7,9 @@ export type ColorToken =
   | "accent" | "ch-game" | "ch-chat" | "ch-media" | "ch-aux" | "ch-mic"
   | "clip" | "danger";
 
-const cache = new Map<ColorToken, string>();
-
 export function color(token: ColorToken): string {
-  let v = cache.get(token);
-  if (!v) {
-    const property = token === "accent" ? "--accent" : `--color-${token}`;
-    v = getComputedStyle(document.documentElement).getPropertyValue(property).trim() || "transparent";
-    cache.set(token, v);
-  }
-  return v;
+  const property = token === "accent" ? "--accent" : `--color-${token}`;
+  return getComputedStyle(document.documentElement).getPropertyValue(property).trim() || "transparent";
 }
 
 /** Motion spec (docs/serra-overview.md → Motion), in seconds for Motion. */

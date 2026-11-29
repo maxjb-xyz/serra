@@ -86,6 +86,12 @@ export function Meter({
 
     let fill: CanvasGradient | null = null;
     let fillKey = "";
+    const onAccent = () => {
+      c.accent = color("accent");
+      fill = null;
+      fillKey = "";
+    };
+    window.addEventListener("serra:accent", onAccent);
     const gradient = (len: number) => {
       const key = `${len}:${vertical}`;
       if (fill && key === fillKey) return fill;
@@ -183,6 +189,7 @@ export function Meter({
     return () => {
       remove();
       ro.disconnect();
+      window.removeEventListener("serra:accent", onAccent);
       release();
     };
   }, [channel, stereo, orientation, floorDb, hotDb, segmented]);
