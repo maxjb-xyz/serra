@@ -190,6 +190,7 @@ fn open_rgb_kind(device_type: u32) -> serra_devices::DeviceKind {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(not(windows))]
     use std::sync::{Arc, Mutex};
 
     #[test]
