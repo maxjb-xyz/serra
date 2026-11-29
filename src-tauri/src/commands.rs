@@ -19,7 +19,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 use tauri::ipc::Channel as IpcChannel;
-use tauri::{AppHandle, Emitter, State};
+use tauri::{AppHandle, Emitter, Manager, State};
 
 pub type Shell = Mutex<AudioShell>;
 pub type CaptureState = Mutex<CaptureShell>;
@@ -289,6 +289,14 @@ pub fn capture_save_clip(
 ) -> CmdResult<ClipDto> {
     let clip = lock_capture(&shell)?.save_clip(trigger).map_err(err)?;
     emit_event(&app, "clip-saved", &clip);
+    let behavior = app.state::<crate::performance::PerformanceState>();
+    let _notifications_held = behavior.notifications_held();
+    // The tray pill is intentionally allowed in quiet mode: unlike an OS notification it cannot
+    // steal focus. Future notification producers should use `notifications_held()` instead.
+    if behavior.show_tray_pill() {
+        let buffer = lock_capture(&shell)?.buffer_state();
+        crate::tray::flash_clip_saved(&app, &clip.title, buffer);
+    }
     Ok(clip)
 }
 
@@ -373,6 +381,12 @@ pub fn capture_set_buffer(
     }
     let state = lock_capture(&shell)?.set_buffer(patch).map_err(err)?;
     emit_event(&app, "buffer-changed", &state);
+    if app
+        .state::<crate::performance::PerformanceState>()
+        .show_tray_pill()
+    {
+        crate::tray::update_buffer(&app, &state);
+    }
     Ok(state)
 }
 

@@ -17,6 +17,8 @@ mod state;
 #[cfg(not(target_os = "linux"))]
 mod commands;
 #[cfg(not(target_os = "linux"))]
+mod performance;
+#[cfg(not(target_os = "linux"))]
 mod tray;
 
 #[cfg(not(target_os = "linux"))]
@@ -30,6 +32,7 @@ mod app {
     use crate::devices_state::DevicesShell;
     use crate::engine::AudioEngine;
     use crate::hotkeys_state::{HotkeysShell, SAVE_CLIP, SWITCH_SCENE, TOGGLE_MUTE};
+    use crate::performance::PerformanceState;
     use crate::scenes_state::ScenesShell;
     use crate::settings_state::SettingsShell;
     use crate::state::AudioShell;
@@ -106,6 +109,7 @@ mod app {
     pub fn run() {
         tauri::Builder::default()
             .manage(MeterStreams::default())
+            .manage(PerformanceState::default())
             .setup(|app| {
                 let handle = app.handle().clone();
                 let (change_tx, change_rx) = mpsc::channel::<DeviceChange>();
@@ -212,6 +216,7 @@ mod app {
                 commands::settings_set,
                 commands::hotkeys_list,
                 commands::hotkeys_set,
+                crate::performance::performance_configure,
             ])
             .run(tauri::generate_context!())
             .expect("error while running Serra");
@@ -258,7 +263,7 @@ mod app {
                     while changes.try_recv().is_ok() {}
                     let shell = app.state::<commands::DevicesState>();
                     let devices = match shell.lock() {
-                        Ok(mut shell) => shell.list(),
+                        Ok(mut shell) => shell.refresh_and_rebind(),
                         Err(_) => break,
                     };
                     match devices {
@@ -282,6 +287,11 @@ mod app {
             .name("serra-game-watcher".into())
             .spawn(move || {
                 while let Ok(event) = changes.recv() {
+                    let game_focused = matches!(
+                        &event,
+                        serra_detect::DetectionEvent::GameLaunched(_)
+                            | serra_detect::DetectionEvent::ForegroundChanged(Some(_))
+                    );
                     let detect_shell = app.state::<commands::DetectState>();
                     let update = match detect_shell.lock() {
                         Ok(mut shell) => shell.handle_event(event),
@@ -318,6 +328,8 @@ mod app {
                         }
                     }
                     let _ = app.emit("game-preset-changed", active);
+                    app.state::<PerformanceState>()
+                        .game_focus_changed(&app, game_focused);
                 }
             })
             .map(drop)

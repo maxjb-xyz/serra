@@ -104,7 +104,11 @@ impl DetectShell {
     ) -> Result<(Option<ActiveGamePreset>, Option<GamePreset>)> {
         let game_id = match event {
             DetectionEvent::GameLaunched(game) => game.game_id,
-            DetectionEvent::ForegroundChanged(game_id) => game_id,
+            DetectionEvent::ForegroundChanged(Some(game_id)) => game_id,
+            DetectionEvent::ForegroundChanged(None) => {
+                self.active = None;
+                return Ok((None, None));
+            }
             DetectionEvent::GameExited(game_id) => {
                 self.dismissed.remove(&game_id);
                 if self
@@ -294,12 +298,12 @@ mod tests {
         assert_eq!(active.preset.unwrap().id, "cs2-factory");
         assert!(!active.auto_applied);
         let (_, preset) = shell
-            .handle_event(DetectionEvent::ForegroundChanged(GameId::new("cs2")))
+            .handle_event(DetectionEvent::ForegroundChanged(Some(GameId::new("cs2"))))
             .unwrap();
         assert!(preset.is_some());
         assert!(shell.mark_auto_applied("cs2").unwrap().auto_applied);
         let (_, duplicate) = shell
-            .handle_event(DetectionEvent::ForegroundChanged(GameId::new("cs2")))
+            .handle_event(DetectionEvent::ForegroundChanged(Some(GameId::new("cs2"))))
             .unwrap();
         assert!(duplicate.is_none(), "an applied preset is not pushed twice");
         std::fs::remove_dir_all(dir).unwrap();
@@ -313,7 +317,7 @@ mod tests {
         assert_eq!(dismissed.game.id, "cs2");
         assert!(dismissed.preset.is_none());
         let (_, preset) = shell
-            .handle_event(DetectionEvent::ForegroundChanged(GameId::new("cs2")))
+            .handle_event(DetectionEvent::ForegroundChanged(Some(GameId::new("cs2"))))
             .unwrap();
         assert!(preset.is_none());
         shell

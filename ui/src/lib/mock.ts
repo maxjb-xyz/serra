@@ -273,6 +273,7 @@ const scenes: SceneState = {
 };
 
 let settings: Settings = {
+  firstRunCompleted: false,
   minimizeToTrayInGame: true,
   holdNotificationsInGame: true,
   showTrayPill: true,

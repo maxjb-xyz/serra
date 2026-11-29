@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Settings {
+    pub first_run_completed: bool,
     pub minimize_to_tray_in_game: bool,
     pub hold_notifications_in_game: bool,
     pub show_tray_pill: bool,
@@ -27,6 +28,7 @@ pub enum Motion {
 impl Default for Settings {
     fn default() -> Self {
         Self {
+            first_run_completed: false,
             minimize_to_tray_in_game: true,
             hold_notifications_in_game: true,
             show_tray_pill: true,
@@ -40,6 +42,7 @@ impl Default for Settings {
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SettingsPatch {
+    pub first_run_completed: Option<bool>,
     pub minimize_to_tray_in_game: Option<bool>,
     pub hold_notifications_in_game: Option<bool>,
     pub show_tray_pill: Option<bool>,
@@ -73,6 +76,9 @@ impl SettingsShell {
 
     pub fn set(&mut self, patch: SettingsPatch) -> Result<Settings> {
         let mut next = self.settings.clone();
+        if let Some(value) = patch.first_run_completed {
+            next.first_run_completed = value;
+        }
         if let Some(value) = patch.minimize_to_tray_in_game {
             next.minimize_to_tray_in_game = value;
         }

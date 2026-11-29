@@ -110,7 +110,7 @@ pub struct DetectedGame {
 pub enum DetectionEvent {
     GameLaunched(DetectedGame),
     GameExited(GameId),
-    ForegroundChanged(GameId),
+    ForegroundChanged(Option<GameId>),
 }
 
 pub trait GameDetector {
@@ -236,12 +236,15 @@ mod platform {
                                     callback(DetectionEvent::GameExited(game.game_id.clone()));
                                 }
                             }
-                            let foreground =
-                                resolve_foreground_among(&games, Self::foreground_pid());
+                            let foreground_pid = Self::foreground_pid();
+                            let foreground = foreground_pid.and_then(|pid| {
+                                games
+                                    .iter()
+                                    .find(|game| game.pid == pid)
+                                    .map(|game| game.game_id.clone())
+                            });
                             if foreground != previous_foreground {
-                                if let Some(game_id) = foreground.clone() {
-                                    callback(DetectionEvent::ForegroundChanged(game_id));
-                                }
+                                callback(DetectionEvent::ForegroundChanged(foreground.clone()));
                                 previous_foreground = foreground;
                             }
                             previous = current;
@@ -341,9 +344,15 @@ mod mock {
                 .foreground_pid
                 .lock()
                 .expect("foreground lock poisoned") = pid;
-            if let Ok(Some(game_id)) = self.current_foreground_game() {
-                self.emit(DetectionEvent::ForegroundChanged(game_id));
-            }
+            let game_id = pid.and_then(|pid| {
+                self.processes
+                    .lock()
+                    .expect("process lock poisoned")
+                    .iter()
+                    .find(|game| game.pid == pid)
+                    .map(|game| game.game_id.clone())
+            });
+            self.emit(DetectionEvent::ForegroundChanged(game_id));
         }
 
         fn emit(&self, event: DetectionEvent) {
