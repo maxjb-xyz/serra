@@ -99,7 +99,7 @@ impl HotkeysShell {
             .filter(|binding| binding.id != SAVE_CLIP)
             .collect();
         fs::write(&temporary, serde_json::to_vec_pretty(&persistent)?)?;
-        fs::rename(temporary, &self.path)?;
+        crate::settings_state::replace_file(&temporary, &self.path)?;
         Ok(())
     }
 }
