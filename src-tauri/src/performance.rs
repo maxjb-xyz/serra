@@ -43,15 +43,18 @@ impl PerformanceState {
             return;
         };
 
-        if focused && state.settings.minimize_to_tray_in_game {
-            if window.is_visible().unwrap_or(false) {
-                let _ = window.hide();
-                state.auto_hidden = true;
+        if focused {
+            if state.settings.minimize_to_tray_in_game {
+                if window.is_visible().unwrap_or(false) {
+                    let _ = window.hide();
+                    state.auto_hidden = true;
+                }
+            } else if state.auto_hidden {
+                restore(&window);
+                state.auto_hidden = false;
             }
         } else if !focused && state.auto_hidden {
-            let _ = window.unminimize();
-            let _ = window.show();
-            let _ = window.set_focus();
+            restore(&window);
             state.auto_hidden = false;
         }
     }
@@ -70,6 +73,18 @@ impl PerformanceState {
             .map(|state| state.game_focused && state.settings.hold_notifications_in_game)
             .unwrap_or(false)
     }
+
+    pub fn user_restored(&self) {
+        if let Ok(mut state) = self.0.lock() {
+            state.auto_hidden = false;
+        }
+    }
+}
+
+fn restore(window: &tauri::WebviewWindow) {
+    let _ = window.unminimize();
+    let _ = window.show();
+    let _ = window.set_focus();
 }
 
 #[tauri::command]

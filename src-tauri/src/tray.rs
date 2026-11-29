@@ -63,6 +63,9 @@ fn set_tooltip(app: &AppHandle, tooltip: &str) {
 }
 
 pub fn show_main(app: &AppHandle) {
+    if let Some(behavior) = app.try_state::<crate::performance::PerformanceState>() {
+        behavior.user_restored();
+    }
     if let Some(window) = app.get_webview_window(MAIN_WINDOW) {
         let _ = window.unminimize();
         let _ = window.show();
