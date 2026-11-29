@@ -1,18 +1,18 @@
-//! Minimal tray: left-click toggles the main window, menu has Show / Quit.
-//! TODO(milestone-7): buffer state, clip toast, in-game status pill, quiet-notification behavior.
+//! Tray controls and the lightweight status pill (implemented as a no-focus tooltip).
 
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Manager};
 
 pub const MAIN_WINDOW: &str = "main";
+const TRAY_ID: &str = "serra";
 
 pub fn init(app: &AppHandle) -> tauri::Result<()> {
     let show = MenuItem::with_id(app, "show", "Show Serra", true, None::<&str>)?;
     let quit = MenuItem::with_id(app, "quit", "Quit Serra", true, None::<&str>)?;
     let menu = Menu::with_items(app, &[&show, &quit])?;
 
-    let mut tray = TrayIconBuilder::with_id("serra")
+    let mut tray = TrayIconBuilder::with_id(TRAY_ID)
         .tooltip("Serra")
         .menu(&menu)
         .show_menu_on_left_click(false)
@@ -36,6 +36,30 @@ pub fn init(app: &AppHandle) -> tauri::Result<()> {
     }
     tray.build(app)?;
     Ok(())
+}
+
+pub fn update_buffer(app: &AppHandle, state: &serra_capture::BufferState) {
+    let tooltip = if state.armed {
+        format!("Serra · Buffer armed ({}s)", state.length_secs)
+    } else {
+        "Serra · Buffer off".to_owned()
+    };
+    set_tooltip(app, &tooltip);
+}
+
+pub fn flash_clip_saved(app: &AppHandle, title: &str, restore: serra_capture::BufferState) {
+    set_tooltip(app, &format!("Serra · Clip saved: {title}"));
+    let app = app.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(2_600));
+        update_buffer(&app, &restore);
+    });
+}
+
+fn set_tooltip(app: &AppHandle, tooltip: &str) {
+    if let Some(tray) = app.tray_by_id(TRAY_ID) {
+        let _ = tray.set_tooltip(Some(tooltip));
+    }
 }
 
 pub fn show_main(app: &AppHandle) {

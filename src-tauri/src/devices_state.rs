@@ -2,6 +2,7 @@
 
 use serde::Deserialize;
 use serra_devices::{Device, DeviceBackend, DeviceId, Lighting};
+use std::collections::{HashMap, HashSet};
 
 /// Object-safe shell seam over `DeviceBackend`, whose generic subscription method prevents using
 /// the crate trait itself as a trait object.
@@ -48,6 +49,8 @@ pub struct DevicePatch {
 
 pub struct DevicesShell {
     driver: Box<dyn DeviceDriver>,
+    remembered: HashMap<DeviceId, DevicePatch>,
+    present: HashSet<DeviceId>,
     #[cfg(windows)]
     open_rgb: Option<serra_devices::OpenRgbClient>,
 }
@@ -56,6 +59,8 @@ impl DevicesShell {
     pub fn new(backend: impl DeviceBackend + Send + 'static) -> Self {
         Self {
             driver: Box::new(backend),
+            remembered: HashMap::new(),
+            present: HashSet::new(),
             #[cfg(windows)]
             open_rgb: serra_devices::OpenRgbClient::connect(serra_devices::DEFAULT_OPENRGB_ADDRESS)
                 .ok(),
@@ -98,7 +103,22 @@ impl DevicesShell {
             );
         }
         devices.sort_by(|left, right| left.id.0.cmp(&right.id.0));
+        self.present = devices.iter().map(|device| device.id.clone()).collect();
         Ok(devices)
+    }
+
+    /// Refreshes hotplug state and reapplies the last accepted controls to devices that returned
+    /// with the same stable id.
+    pub fn refresh_and_rebind(&mut self) -> serra_devices::Result<Vec<Device>> {
+        let previous = self.present.clone();
+        self.list()?;
+        let returned: Vec<_> = self.present.difference(&previous).cloned().collect();
+        for id in returned {
+            if let Some(patch) = self.remembered.get(&id).cloned() {
+                self.apply_patch(&id, &patch)?;
+            }
+        }
+        self.list()
     }
 
     pub fn update(
@@ -106,13 +126,22 @@ impl DevicesShell {
         id: DeviceId,
         patch: DevicePatch,
     ) -> serra_devices::Result<Vec<Device>> {
+        self.apply_patch(&id, &patch)?;
+        self.remembered
+            .entry(id)
+            .and_modify(|saved| merge_patch(saved, &patch))
+            .or_insert(patch);
+        self.list()
+    }
+
+    fn apply_patch(&mut self, id: &DeviceId, patch: &DevicePatch) -> serra_devices::Result<()> {
         if let Some(dpi) = patch.dpi {
-            self.driver.set_dpi(&id, dpi)?;
+            self.driver.set_dpi(id, dpi)?;
         }
         if let Some(hz) = patch.polling_hz {
-            self.driver.set_polling_rate(&id, hz)?;
+            self.driver.set_polling_rate(id, hz)?;
         }
-        if let Some(lighting) = patch.lighting {
+        if let Some(lighting) = patch.lighting.clone() {
             #[cfg(windows)]
             if let Some(controller_id) = open_rgb_id(&id) {
                 let client = self.open_rgb.as_mut().ok_or_else(|| {
@@ -123,9 +152,21 @@ impl DevicesShell {
                 self.driver.set_lighting(&id, lighting)?;
             }
             #[cfg(not(windows))]
-            self.driver.set_lighting(&id, lighting)?;
+            self.driver.set_lighting(id, lighting)?;
         }
-        self.list()
+        Ok(())
+    }
+}
+
+fn merge_patch(saved: &mut DevicePatch, update: &DevicePatch) {
+    if update.dpi.is_some() {
+        saved.dpi = update.dpi;
+    }
+    if update.polling_hz.is_some() {
+        saved.polling_hz = update.polling_hz;
+    }
+    if update.lighting.is_some() {
+        saved.lighting = update.lighting.clone();
     }
 }
 
@@ -149,6 +190,7 @@ fn open_rgb_kind(device_type: u32) -> serra_devices::DeviceKind {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::{Arc, Mutex};
 
     #[test]
     fn update_returns_the_backend_accepted_state() {
@@ -169,5 +211,100 @@ mod tests {
             .unwrap();
         assert_eq!(mouse.dpi, Some(1_600));
         assert_eq!(mouse.polling_hz, Some(500));
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn reconnect_reapplies_remembered_controls() {
+        let device = Device {
+            id: DeviceId::new("stable-mouse"),
+            name: "Mouse".into(),
+            vendor: "Serra".into(),
+            kind: serra_devices::DeviceKind::Mouse,
+            connection: serra_devices::Connection::Wired,
+            battery: None,
+            charging: false,
+            protocol: serra_devices::Protocol::Hid,
+            dpi: Some(800),
+            dpi_stages: None,
+            polling_hz: Some(1_000),
+            lighting: None,
+        };
+        let present = Arc::new(Mutex::new(Some(device)));
+        let writes = Arc::new(Mutex::new(Vec::new()));
+        let driver = ReplayDriver {
+            present: Arc::clone(&present),
+            writes: Arc::clone(&writes),
+        };
+        let mut shell = DevicesShell {
+            driver: Box::new(driver),
+            remembered: HashMap::new(),
+            present: HashSet::new(),
+        };
+        shell.list().unwrap();
+        shell
+            .update(
+                DeviceId::new("stable-mouse"),
+                DevicePatch {
+                    dpi: Some(1_600),
+                    ..DevicePatch::default()
+                },
+            )
+            .unwrap();
+        *present.lock().unwrap() = None;
+        shell.refresh_and_rebind().unwrap();
+        writes.lock().unwrap().clear();
+        *present.lock().unwrap() = Some(Device {
+            id: DeviceId::new("stable-mouse"),
+            name: "Mouse".into(),
+            vendor: "Serra".into(),
+            kind: serra_devices::DeviceKind::Mouse,
+            connection: serra_devices::Connection::Wired,
+            battery: None,
+            charging: false,
+            protocol: serra_devices::Protocol::Hid,
+            dpi: Some(800),
+            dpi_stages: None,
+            polling_hz: Some(1_000),
+            lighting: None,
+        });
+        shell.refresh_and_rebind().unwrap();
+        assert_eq!(
+            *writes.lock().unwrap(),
+            vec![(DeviceId::new("stable-mouse"), 1_600)]
+        );
+    }
+
+    #[cfg(not(windows))]
+    struct ReplayDriver {
+        present: Arc<Mutex<Option<Device>>>,
+        writes: Arc<Mutex<Vec<(DeviceId, u32)>>>,
+    }
+
+    #[cfg(not(windows))]
+    impl DeviceDriver for ReplayDriver {
+        fn list_devices(&self) -> serra_devices::Result<Vec<Device>> {
+            Ok(self.present.lock().unwrap().clone().into_iter().collect())
+        }
+        fn set_dpi(&mut self, id: &DeviceId, dpi: u32) -> serra_devices::Result<()> {
+            self.writes.lock().unwrap().push((id.clone(), dpi));
+            Ok(())
+        }
+        fn set_polling_rate(&mut self, _id: &DeviceId, _hz: u32) -> serra_devices::Result<()> {
+            Ok(())
+        }
+        fn set_lighting(
+            &mut self,
+            _id: &DeviceId,
+            _lighting: Lighting,
+        ) -> serra_devices::Result<()> {
+            Ok(())
+        }
+        fn subscribe(
+            &mut self,
+            _callback: Box<dyn Fn(DeviceId) + Send + 'static>,
+        ) -> serra_devices::Result<()> {
+            Ok(())
+        }
     }
 }
