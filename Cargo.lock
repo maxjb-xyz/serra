@@ -2838,6 +2838,12 @@ version = "0.1.0"
 [[package]]
 name = "serra-scenes"
 version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "serde",
+ "serde_json",
+ "thiserror 1.0.69",
+]
 
 [[package]]
 name = "servo_arc"
