@@ -1,0 +1,23 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/serra-audio",
+    "crates/serra-capture",
+    "crates/serra-devices",
+    "crates/serra-detect",
+    "crates/serra-scenes",
+    "crates/serra-hotkeys",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "GPL-2.0-or-later"
+repository = "https://github.com/maxjb-xyz/serra"
+
+[workspace.dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "1"
+tracing = "0.1"
+anyhow = "1"
