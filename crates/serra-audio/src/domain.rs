@@ -1,6 +1,8 @@
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
+use crate::SpatialSettings;
+
 pub const ALL_CHANNELS: [Channel; 5] = [
     Channel::Game,
     Channel::Chat,
@@ -76,6 +78,8 @@ impl Default for ChannelState {
 pub struct MixerState {
     pub channels: HashMap<Channel, ChannelState>,
     pub headphone_monitor: HashMap<Channel, ChannelState>,
+    #[serde(default)]
+    pub spatial: SpatialSettings,
 }
 
 impl Default for MixerState {
@@ -91,6 +95,7 @@ impl Default for MixerState {
         Self {
             channels,
             headphone_monitor,
+            spatial: SpatialSettings::default(),
         }
     }
 }

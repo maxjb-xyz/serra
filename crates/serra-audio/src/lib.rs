@@ -1,6 +1,7 @@
 mod backend;
 mod domain;
 mod mixer;
+mod spatial;
 
 #[cfg(not(windows))]
 pub use backend::MockBackend;
@@ -12,3 +13,9 @@ pub use domain::{
     MicChainSettings, MixerState, PerGamePreset, ALL_CHANNELS,
 };
 pub use mixer::{Mixer, ValidationError};
+pub use spatial::{
+    HrtfCatalog, HrtfDataset, HrtfSource, PassthroughRenderer, SpatialBackend, SpatialError,
+    SpatialRenderer, SpatialSettings, DEFAULT_HRTF_DATASET_ID,
+};
+#[cfg(windows)]
+pub use spatial::{SteamAudioRenderer, WindowsSonicRenderer};

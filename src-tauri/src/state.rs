@@ -14,16 +14,15 @@ use crate::dto::{
 };
 use crate::engine::AudioEngine;
 use anyhow::{anyhow, bail, Result};
-use serra_audio::{self as audio, DeviceId, EqPreset, Mixer, PerGamePreset};
+use serra_audio::{
+    self as audio, DeviceId, EqPreset, HrtfCatalog, Mixer, PerGamePreset, SpatialRenderer,
+    SpatialSettings,
+};
 use std::collections::HashMap;
 
 /// UI-contract state `serra-audio` does not model yet.
 #[derive(Debug)]
 struct Stopgaps {
-    /// Which renderer to use when spatial is on. `serra-audio` only stores on/off
-    /// (`Mixer::spatial_enabled`), which stays the source of truth for whether it is enabled.
-    /// TODO(milestone-6): move into serra-audio with the Steam Audio / Windows Sonic renderer.
-    spatial_renderer: SpatialMode,
     /// `serra_audio::MicChainSettings` exists but the mixer doesn't hold one or process the mic yet.
     /// TODO(milestone-1): store on the serra-audio mixer once the mic chain is implemented.
     mic: MicChain,
@@ -53,7 +52,6 @@ impl AudioShell {
             engine,
             endpoints,
             stopgaps: Stopgaps {
-                spatial_renderer: SpatialMode::WindowsSonic,
                 mic: MicChain::default(),
                 eq_bypass: HashMap::new(),
                 applied: None,
@@ -76,11 +74,7 @@ impl AudioShell {
             .unwrap_or_else(|| self.default_endpoint(Flow::Render));
         MixerState {
             channels: ALL_CHANNELS.iter().map(|&c| self.channel(c)).collect(),
-            spatial: if self.mixer.spatial_enabled() {
-                self.stopgaps.spatial_renderer
-            } else {
-                SpatialMode::Off
-            },
+            spatial: spatial_mode(self.mixer.spatial_settings().renderer),
             mic: self.stopgaps.mic.clone(),
             monitor: MonitorMix {
                 endpoint: monitor_endpoint,
@@ -197,17 +191,24 @@ impl AudioShell {
     // ───────────────────────────── spatial / mic / monitor ─────────────────────────────
 
     pub fn set_spatial(&mut self, mode: SpatialMode) -> Result<MixerState> {
-        if mode != SpatialMode::Off {
-            self.stopgaps.spatial_renderer = mode;
-        }
-        // `PerGamePreset` is serra-audio's only way to toggle spatial; re-apply the current EQ map
-        // unchanged so this touches nothing but the spatial flag.
-        let preset = PerGamePreset {
-            game_id: String::new(),
-            channel_eq: self.current_eq_map(),
-            spatial_enabled: mode != SpatialMode::Off,
+        let settings = match mode {
+            SpatialMode::Off => SpatialSettings::default(),
+            SpatialMode::WindowsSonic => SpatialSettings::windows_sonic(),
+            // Keep the public `OpenHrtf` spelling stable while Steam Audio is the implementation.
+            SpatialMode::OpenHrtf => SpatialSettings::steam_audio_default(),
         };
-        self.mixer.apply_per_game_preset(&preset)?;
+        self.mixer.set_spatial_settings(settings);
+        Ok(self.snapshot())
+    }
+
+    pub fn set_spatial_hrtf(&mut self, dataset_id: String) -> Result<MixerState> {
+        let catalog = HrtfCatalog::default();
+        if catalog.get(&dataset_id).is_none() {
+            bail!("unknown HRTF dataset id '{dataset_id}'");
+        }
+        let mut settings = SpatialSettings::steam_audio_default();
+        settings.hrtf_dataset_id = Some(dataset_id);
+        self.mixer.set_spatial_settings(settings);
         Ok(self.snapshot())
     }
 
@@ -273,10 +274,12 @@ impl AudioShell {
             channel_eq,
             spatial_enabled: preset.spatial != SpatialMode::Off,
         })?;
+        self.mixer.set_spatial_settings(match preset.spatial {
+            SpatialMode::Off => SpatialSettings::default(),
+            SpatialMode::WindowsSonic => SpatialSettings::windows_sonic(),
+            SpatialMode::OpenHrtf => SpatialSettings::steam_audio_default(),
+        });
         self.stopgaps.eq_bypass.remove(&audio::Channel::Game);
-        if preset.spatial != SpatialMode::Off {
-            self.stopgaps.spatial_renderer = preset.spatial;
-        }
         self.stopgaps.applied = Some(AppliedPreset::Game {
             preset_id: preset.id,
         });
@@ -330,6 +333,14 @@ impl AudioShell {
             .find(|e| e.flow == flow && e.is_default)
             .map(|e| e.id.clone())
             .unwrap_or_default()
+    }
+}
+
+fn spatial_mode(renderer: SpatialRenderer) -> SpatialMode {
+    match renderer {
+        SpatialRenderer::Off => SpatialMode::Off,
+        SpatialRenderer::WindowsSonic => SpatialMode::WindowsSonic,
+        SpatialRenderer::SteamAudio => SpatialMode::OpenHrtf,
     }
 }
 
