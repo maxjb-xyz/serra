@@ -2,17 +2,14 @@
  * Read design tokens back out of CSS (defined once in src/theme/index.css)
  * for places Tailwind classes can't reach, like <canvas> drawing.
  */
-export type ColorToken = "bg" | "surface" | "surface-2" | "border" | "text" | "muted" | "accent" | "clip" | "danger";
-
-const cache = new Map<ColorToken, string>();
+export type ColorToken =
+  | "bg" | "surface" | "surface-2" | "border" | "text" | "muted"
+  | "accent" | "ch-game" | "ch-chat" | "ch-media" | "ch-aux" | "ch-mic"
+  | "clip" | "danger";
 
 export function color(token: ColorToken): string {
-  let v = cache.get(token);
-  if (!v) {
-    v = getComputedStyle(document.documentElement).getPropertyValue(`--color-${token}`).trim() || "transparent";
-    cache.set(token, v);
-  }
-  return v;
+  const property = token === "accent" ? "--accent" : `--color-${token}`;
+  return getComputedStyle(document.documentElement).getPropertyValue(property).trim() || "transparent";
 }
 
 /** Motion spec (docs/serra-overview.md → Motion), in seconds for Motion. */

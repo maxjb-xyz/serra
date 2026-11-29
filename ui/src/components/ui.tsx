@@ -1,8 +1,12 @@
-import type { ButtonHTMLAttributes, HTMLAttributes, ReactNode, SelectHTMLAttributes } from "react";
+import type { ButtonHTMLAttributes, CSSProperties, HTMLAttributes, ReactNode, SelectHTMLAttributes } from "react";
 import { ChevronDown } from "lucide-react";
 
 const cx = (...c: (string | false | null | undefined)[]) => c.filter(Boolean).join(" ");
 export { cx };
+
+export function Panel({ title, action, children, className = "" }: { title?: ReactNode; action?: ReactNode; children: ReactNode; className?: string }) {
+  return <section className={cx("panel", className)}>{title !== undefined && <div className="panel-head"><h2 className="m-0 text-sm font-medium">{title}</h2>{action}</div>}{children}</section>;
+}
 
 export function Card({ className, children, ...rest }: { className?: string; children: ReactNode } & HTMLAttributes<HTMLElement>) {
   return (
@@ -68,8 +72,10 @@ export function IconButton({
   tone = "accent",
   className,
   children,
+  bordered,
+  danger,
   ...rest
-}: ButtonHTMLAttributes<HTMLButtonElement> & { label: string; active?: boolean; tone?: "accent" | "danger" | "clip" }) {
+}: ButtonHTMLAttributes<HTMLButtonElement> & { label: string; active?: boolean; tone?: "accent" | "danger" | "clip"; bordered?: boolean; danger?: boolean }) {
   const on = { accent: "bg-accent/12 text-accent", danger: "bg-danger/12 text-danger", clip: "bg-clip/12 text-clip" }[tone];
   return (
     <button
@@ -78,7 +84,10 @@ export function IconButton({
       title={label}
       className={cx(
         "inline-flex size-7 shrink-0 items-center justify-center rounded-md transition-colors duration-100 ease-mech",
-        active ? on : "text-muted hover:bg-surface-2 hover:text-text",
+        active ? on : "text-fg-muted hover:bg-white/6 hover:text-fg",
+        bordered && "border border-white/8",
+        danger && "border-danger/50 text-danger",
+        "focus-visible:ring-2 focus-visible:ring-accent",
         className,
       )}
       {...rest}
@@ -131,6 +140,7 @@ export function Segmented<T extends string>({
   label,
   size = "md",
   render,
+  mono = false,
 }: {
   value: T | null;
   options: readonly T[];
@@ -138,22 +148,24 @@ export function Segmented<T extends string>({
   label: string;
   size?: "sm" | "md";
   render?: (v: T) => ReactNode;
+  mono?: boolean;
 }) {
   return (
-    <div role="radiogroup" aria-label={label} className="inline-flex rounded-md border border-border/60 bg-bg/60 p-0.5">
+    <div role="group" aria-label={label} className="inline-flex rounded-[9px] border border-white/8 p-[3px]">
       {options.map((o) => {
         const on = o === value;
         return (
           <button
             key={o}
             type="button"
-            role="radio"
-            aria-checked={on}
+            aria-pressed={on}
             onClick={() => onChange(o)}
             className={cx(
               "rounded-[5px] font-medium whitespace-nowrap transition-colors duration-100 ease-mech",
+              mono && "font-mono",
               size === "sm" ? "h-5 px-2 text-2xs" : "h-6 px-2.5 text-xs",
-              on ? "bg-surface-2 text-accent shadow-[inset_0_0_0_1px_var(--color-border)]" : "text-muted hover:text-text",
+              on ? "bg-accent-soft text-fg" : "text-fg-muted hover:text-fg",
+              "focus-visible:ring-2 focus-visible:ring-accent",
             )}
           >
             {render ? render(o) : o}
@@ -214,13 +226,16 @@ export function Field({ label, hint, children }: { label: ReactNode; hint?: Reac
 export function Battery({ pct, charging }: { pct: number | null; charging?: boolean }) {
   if (pct === null) return <span className="font-mono text-2xs text-muted">—</span>;
   const low = pct <= 20;
-  return (
-    <span className="inline-flex items-center gap-1.5" title={`${pct}%${charging ? " (charging)" : ""}`}>
-      <span className="relative h-2 w-4 rounded-[2px] border border-muted/60 p-px">
-        <span className={cx("block h-full rounded-[1px]", low ? "bg-danger" : "bg-text/80")} style={{ width: `${pct}%` }} />
-        <span className="absolute top-1/2 -right-[3px] h-1 w-px -translate-y-1/2 bg-muted/60" />
-      </span>
-      <span className={cx("font-mono text-2xs tabular", low ? "text-danger" : "text-muted")}>{pct}%</span>
-    </span>
-  );
+  const filled = Math.ceil(pct / 25);
+  return <span className={cx("font-mono text-xs", low ? "text-danger" : "text-fg-muted")} title={`${pct}%${charging ? " (charging)" : ""}`}>{"▮".repeat(filled)}{"▯".repeat(4 - filled)} {pct}%</span>;
+}
+
+export function Slider({ value, onChange, color, label, min = 0, max = 100 }: { value: number; onChange: (value: number) => void; color: string; label: string; min?: number; max?: number }) {
+  const percent = ((value - min) / (max - min)) * 100;
+  return <input type="range" min={min} max={max} value={value} aria-label={label} onChange={(event) => onChange(+event.target.value)} className="slider" style={{ "--c": color, "--p": `${percent}%` } as CSSProperties} />;
+}
+
+export function BlockMeter({ level, color, cells = 26 }: { level: number; color: string; cells?: number }) {
+  const on = Math.round(Math.max(0, Math.min(1, level)) * cells);
+  return <div aria-hidden="true" className="overflow-hidden whitespace-nowrap font-mono text-xs leading-none tracking-[-1px]"><span style={{ color, textShadow: `0 0 8px ${color}` }}>{"▮".repeat(on)}</span><span className="text-[#24252a]">{"▮".repeat(cells - on)}</span></div>;
 }

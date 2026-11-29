@@ -74,7 +74,7 @@ export function Meter({
 
     const c = {
       track: color("surface-2"),
-      accent: color("accent"),
+      accent: color(`ch-${channel.toLowerCase()}` as "ch-game" | "ch-chat" | "ch-media" | "ch-aux" | "ch-mic"),
       danger: color("danger"),
       peak: color("text"),
       notch: color("bg"),
@@ -86,6 +86,11 @@ export function Meter({
 
     let fill: CanvasGradient | null = null;
     let fillKey = "";
+    const onAccent = () => {
+      fill = null;
+      fillKey = "";
+    };
+    window.addEventListener("serra:accent", onAccent);
     const gradient = (len: number) => {
       const key = `${len}:${vertical}`;
       if (fill && key === fillKey) return fill;
@@ -183,6 +188,7 @@ export function Meter({
     return () => {
       remove();
       ro.disconnect();
+      window.removeEventListener("serra:accent", onAccent);
       release();
     };
   }, [channel, stereo, orientation, floorDb, hotDb, segmented]);

@@ -1,124 +1,32 @@
-import { Plus, Trash2 } from "lucide-react";
+import { Clapperboard, Gamepad2, Mouse, Plus, Volume2, type LucideIcon } from "lucide-react";
 import { useState } from "react";
-import { Button, Card, CardHeader, IconButton, PageHeader, Select, Toggle, cx } from "../components/ui";
+import { PageTitle } from "../components/AppShell";
+import { Button, Panel, Toggle } from "../components/ui";
 import type { Pillar, Scene } from "../lib/types";
 import { useStore } from "../state/store";
 
-const PILLARS: Pillar[] = ["Sound", "Clips", "Devices"];
-
-/** Scenes are opt-in. Everything else in Serra works with this page untouched. */
+const PILLARS: { id: Pillar; Icon: LucideIcon; description: string }[] = [
+  { id: "Sound", Icon: Volume2, description: "Mixer, EQ, and output routing" },
+  { id: "Clips", Icon: Clapperboard, description: "Replay length, quality, and audio" },
+  { id: "Devices", Icon: Mouse, description: "Profiles, DPI, and lighting" },
+];
 export function Scenes() {
-  const s = useStore();
-  const [name, setName] = useState("");
-  const st = s.scenes;
-  return (
-    <div className="mx-auto max-w-[1280px] space-y-4 p-5">
-      <PageHeader title="Scenes">
-        <span className="text-2xs text-muted">Optional</span>
-        <Toggle label="Enable scenes" checked={st.enabled} onChange={(v) => s.toggleScenes(v)} />
-      </PageHeader>
-      <p className="max-w-2xl text-xs text-muted">
-        A scene is a named bundle that can override any subset of Sound, Clips and Devices — and leaves the rest alone. Scenes can switch
-        automatically when a game is detected, or by hand. Serra is fully usable with scenes off.
-      </p>
-
-      <Card className={cx(!st.enabled && "opacity-60")}>
-        <CardHeader title="Your scenes" meta={st.enabled ? "Enabled" : "Disabled — nothing here applies"} />
-        <ul className="divide-y divide-border/60">
-          {st.scenes.map((sc) => (
-            <SceneRow key={sc.id} sc={sc} active={st.active === sc.id} />
-          ))}
-        </ul>
-        <form
-          className="flex items-center gap-2 border-t border-border/60 px-3.5 py-2.5"
-          onSubmit={(e) => {
-            e.preventDefault();
-            if (name.trim()) s.createScene(name.trim());
-            setName("");
-          }}
-        >
-          <input
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-            placeholder="New scene name"
-            aria-label="New scene name"
-            className="h-7 w-56 rounded-md border border-border/60 bg-surface-2 px-2 text-xs outline-none placeholder:text-muted focus-visible:border-accent"
-          />
-          <Button type="submit" size="sm" disabled={!name.trim()}>
-            <Plus className="size-3" /> Add scene
-          </Button>
-        </form>
-      </Card>
-    </div>
-  );
+  const store = useStore();
+  const [selectedId, setSelectedId] = useState(store.scenes.active ?? store.scenes.scenes[0]?.id ?? "");
+  const selected = store.scenes.scenes.find((scene) => scene.id === selectedId) ?? store.scenes.scenes[0];
+  const create = () => { const name = window.prompt("Scene name"); if (name?.trim()) store.createScene(name.trim()); };
+  return <><PageTitle right={<Button variant="accent" className="h-9 px-3" onClick={create}><Plus size={15} />New scene</Button>}>Scenes</PageTitle><div className="grid grid-cols-[320px_minmax(0,1fr)] gap-5">
+    <Panel className="overflow-hidden">{store.scenes.scenes.map((scene) => { const active = scene.id === selected?.id; const pillars = scene.overrides.join(", ") || "No overrides"; return <button key={scene.id} type="button" onClick={() => setSelectedId(scene.id)} aria-pressed={active} className={`flex w-full items-start gap-3 border-b border-white/6 p-4 text-left focus-visible:ring-2 focus-visible:ring-accent ${active ? "bg-accent-soft" : "hover:bg-white/4"}`}><span className={`grid size-9 place-items-center rounded-lg ${active ? "bg-accent-soft text-accent" : "bg-white/5 text-fg-muted"}`}><Gamepad2 size={17} /></span><span className="min-w-0"><span className="block font-medium">{scene.name}</span><span className="block truncate text-xs text-fg-muted">{scene.id === "desktop" ? "When no game is running" : pillars}</span></span></button>; })}</Panel>
+    {selected && <SceneDetail scene={selected} />}
+  </div></>;
 }
-
-function SceneRow({ sc, active }: { sc: Scene; active: boolean }) {
-  const s = useStore();
-  const toggle = (p: Pillar) =>
-    s.updateScene(sc.id, { overrides: sc.overrides.includes(p) ? sc.overrides.filter((x) => x !== p) : [...sc.overrides, p] });
-  return (
-    <li className="flex flex-wrap items-center gap-x-5 gap-y-2 px-3.5 py-3">
-      <label className="flex w-56 cursor-pointer items-center gap-2.5 whitespace-nowrap">
-        <input type="radio" name="active-scene" checked={active} onChange={() => s.setActiveScene(sc.id)} className="accent-accent" />
-        <span className={cx("text-sm font-medium", active && s.scenes.enabled && "text-accent")}>{sc.name}</span>
-        {sc.builtin && <span className="font-mono text-[10px] text-muted">BUILT-IN</span>}
-      </label>
-      <div className="flex items-center gap-1" role="group" aria-label={`${sc.name} overrides`}>
-        {PILLARS.map((p) => {
-          const on = sc.overrides.includes(p);
-          return (
-            <button
-              key={p}
-              type="button"
-              aria-pressed={on}
-              onClick={() => toggle(p)}
-              className={cx(
-                "h-6 rounded-md border px-2 text-2xs transition-colors duration-100",
-                on ? "border-accent/40 bg-accent/10 text-accent" : "border-border/60 text-muted hover:text-text",
-              )}
-            >
-              {p}
-            </button>
-          );
-        })}
-      </div>
-      <Select
-        aria-label={`${sc.name} per-game preset`}
-        className="w-48"
-        value={sc.gamePresetId ?? ""}
-        disabled={!sc.overrides.includes("Sound")}
-        onChange={(e) => s.updateScene(sc.id, { gamePresetId: e.target.value || null })}
-      >
-        <option value="">Sound: current mix</option>
-        {s.gamePresets.map((p) => (
-          <option key={p.id} value={p.id}>
-            Preset: {p.name} ({s.games.find((g) => g.id === p.gameId)?.name ?? p.gameId})
-          </option>
-        ))}
-      </Select>
-      <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1 text-2xs text-muted">
-        Auto on:
-        {s.games.map((g) => {
-          const on = sc.autoGames.includes(g.id);
-          return (
-            <button
-              key={g.id}
-              type="button"
-              aria-pressed={on}
-              onClick={() => s.updateScene(sc.id, { autoGames: on ? sc.autoGames.filter((x) => x !== g.id) : [...sc.autoGames, g.id] })}
-              className={cx("rounded px-1.5 py-0.5 transition-colors duration-100", on ? "bg-surface-2 text-text" : "hover:text-text")}
-            >
-              {g.name}
-            </button>
-          );
-        })}
-      </div>
-      {!sc.builtin && (
-        <IconButton label={`Delete ${sc.name}`} onClick={() => s.deleteScene(sc.id)} className="hover:text-danger">
-          <Trash2 className="size-3.5" />
-        </IconButton>
-      )}
-    </li>
-  );
+function SceneDetail({ scene }: { scene: Scene }) {
+  const store = useStore();
+  const games = scene.autoGames.map((id) => store.games.find((game) => game.id === id)?.name ?? id);
+  const trigger = games.length ? games.join(", ") : scene.id === "desktop" ? "no game is running" : scene.name;
+  const toggle = (pillar: Pillar, include: boolean) => store.updateScene(scene.id, { overrides: include ? [...scene.overrides, pillar] : scene.overrides.filter((item) => item !== pillar) });
+  return <Panel className="overflow-hidden"><div className="panel-head"><div><h2 className="m-0 text-lg font-semibold">{scene.name}</h2><p className="m-0 text-xs text-fg-muted">Turns on when {trigger} launches</p></div><button type="button" aria-pressed={store.scenes.active === scene.id} onClick={() => store.setActiveScene(scene.id)} className="rounded-lg border border-accent-line bg-accent-soft px-3 py-2 text-xs text-accent focus-visible:ring-2 focus-visible:ring-accent">{store.scenes.active === scene.id ? "Active" : "Set active"}</button></div>
+    <div>{PILLARS.map(({ id, Icon, description }) => { const included = scene.overrides.includes(id); return <div key={id} className={`grid grid-cols-[200px_1fr] gap-6 border-b border-white/6 p-5 transition-opacity ${included ? "" : "opacity-45"}`}><div className="flex items-start gap-3"><span className="grid size-9 place-items-center rounded-lg bg-white/5 text-fg-muted"><Icon size={17} /></span><span className="flex-1"><span className="block font-medium">{id}</span><span className="text-xs text-fg-muted">{description}</span></span><Toggle checked={included} onChange={(value) => toggle(id, value)} label={`Include ${id}`} /></div><div className="grid grid-cols-3 gap-3">{id === "Sound" ? <><SceneSelect label="Preset" value={scene.gamePresetId ?? ""} onChange={(value) => store.updateScene(scene.id, { gamePresetId: value || null })} options={[{ value: "", label: "General" }, ...store.gamePresets.map((preset) => ({ value: preset.id, label: preset.name }))]} /><SceneSelect label="Spatial" disabled /><SceneSelect label="Output" disabled /></> : id === "Clips" ? <><SceneSelect label="Length" disabled /><SceneSelect label="Quality" disabled /><SceneSelect label="Audio" disabled /></> : <><SceneSelect label="Mouse" disabled /><SceneSelect label="Keyboard" disabled /><SceneSelect label="Headset" disabled /></>}</div></div>; })}</div>
+  </Panel>;
 }
+function SceneSelect({ label, value = "Default", options = [{ value: "Default", label: "Default" }], onChange, disabled }: { label: string; value?: string; options?: { value: string; label: string }[]; onChange?: (value: string) => void; disabled?: boolean }) { return <label className="flex flex-col gap-1.5 text-[10px] uppercase tracking-wider text-fg-subtle">{label}<select disabled={disabled} value={value} onChange={(event) => onChange?.(event.target.value)} className="h-9 rounded-lg border border-white/10 bg-input px-2 text-xs normal-case tracking-normal text-fg">{options.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}</select></label>; }
