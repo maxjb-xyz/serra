@@ -1,5 +1,5 @@
-use super::{AudioBackend, DeviceChange, DeviceChangeCallback};
-use crate::{Channel, DeviceId, DeviceInfo, MixerState, ALL_CHANNELS};
+use super::{endpoint_group_key, AudioBackend, DeviceChange, DeviceChangeCallback};
+use crate::{Channel, DeviceId, DeviceInfo, Direction, MixerState, ALL_CHANNELS};
 use anyhow::{Context, Result};
 use std::collections::HashMap;
 use windows::core::{implement, PCWSTR, PWSTR};
@@ -129,7 +129,7 @@ impl WasapiBackend {
         }
     }
 
-    fn endpoint_for(&self, id: Option<&DeviceId>) -> Result<IMMDevice> {
+    fn endpoint_for(&self, direction: Direction, id: Option<&DeviceId>) -> Result<IMMDevice> {
         unsafe {
             match id {
                 Some(id) => {
@@ -138,17 +138,28 @@ impl WasapiBackend {
                         .GetDevice(PCWSTR(wide.as_ptr()))
                         .context("get selected endpoint")
                 }
-                None => self
-                    .enumerator
-                    .GetDefaultAudioEndpoint(eRender, eConsole)
-                    .context("get default output endpoint"),
+                None => {
+                    let flow = match direction {
+                        Direction::Input => eCapture,
+                        Direction::Output => eRender,
+                    };
+                    self.enumerator
+                        .GetDefaultAudioEndpoint(flow, eConsole)
+                        .with_context(|| format!("get default {direction:?} endpoint"))
+                }
             }
         }
     }
 
-    fn set_endpoint_volume(&self, id: Option<&DeviceId>, level: f32, muted: bool) -> Result<()> {
+    fn set_endpoint_volume(
+        &self,
+        direction: Direction,
+        id: Option<&DeviceId>,
+        level: f32,
+        muted: bool,
+    ) -> Result<()> {
         unsafe {
-            let endpoint = self.endpoint_for(id)?;
+            let endpoint = self.endpoint_for(direction, id)?;
             let volume: IAudioEndpointVolume = endpoint.Activate(CLSCTX_ALL, None)?;
             volume.SetMasterVolumeLevelScalar(level.clamp(0.0, 1.0), std::ptr::null())?;
             volume.SetMute(muted, std::ptr::null())?;
@@ -156,9 +167,9 @@ impl WasapiBackend {
         }
     }
 
-    fn endpoint_peak(&self, id: Option<&DeviceId>) -> Result<f32> {
+    fn endpoint_peak(&self, direction: Direction, id: Option<&DeviceId>) -> Result<f32> {
         unsafe {
-            let endpoint = self.endpoint_for(id)?;
+            let endpoint = self.endpoint_for(direction, id)?;
             let meter: IAudioMeterInformation = endpoint.Activate(CLSCTX_ALL, None)?;
             Ok(meter.GetPeakValue()?.clamp(0.0, 1.0))
         }
@@ -168,7 +179,7 @@ impl WasapiBackend {
     /// Process-filtered loopback uses the same capture pipeline with
     /// `ActivateAudioInterfaceAsync` and `AUDIOCLIENT_ACTIVATION_TYPE_PROCESS_LOOPBACK`.
     pub fn loopback_endpoint(&self, id: Option<&DeviceId>) -> Result<IMMDevice> {
-        self.endpoint_for(id)
+        self.endpoint_for(Direction::Output, id)
     }
 
     /// Builds the activation blob consumed by `ActivateAudioInterfaceAsync` for
@@ -219,12 +230,12 @@ impl AudioBackend for WasapiBackend {
         for channel in ALL_CHANNELS {
             let channel_state = &state.channels[&channel];
             endpoint_states.insert(
-                channel_state.output_device.clone(),
+                endpoint_group_key(channel, channel_state.output_device.as_ref()),
                 (channel_state.level, channel_state.muted),
             );
         }
-        for (device, (level, muted)) in endpoint_states {
-            self.set_endpoint_volume(device.as_ref(), level, muted)?;
+        for ((direction, device), (level, muted)) in endpoint_states {
+            self.set_endpoint_volume(direction, device.as_ref(), level, muted)?;
         }
         self.current_state = state.clone();
         Ok(())
@@ -238,7 +249,7 @@ impl AudioBackend for WasapiBackend {
                 let peak = if state.muted {
                     0.0
                 } else {
-                    self.endpoint_peak(state.output_device.as_ref())?
+                    self.endpoint_peak(channel.direction(), state.output_device.as_ref())?
                 };
                 Ok((channel, peak))
             })

@@ -21,6 +21,36 @@ pub trait AudioBackend {
     fn rebind_on_device_change(&mut self, callback: DeviceChangeCallback) -> Result<()>;
 }
 
+#[cfg(any(windows, test))]
+fn endpoint_group_key(
+    channel: Channel,
+    device: Option<&DeviceId>,
+) -> (crate::Direction, Option<DeviceId>) {
+    (channel.direction(), device.cloned())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn default_input_and_output_endpoints_have_distinct_group_keys() {
+        assert_ne!(
+            endpoint_group_key(Channel::Mic, None),
+            endpoint_group_key(Channel::Aux, None)
+        );
+    }
+
+    #[test]
+    fn output_channels_on_the_same_device_share_a_group_key() {
+        let device = DeviceId::new("shared-output");
+        assert_eq!(
+            endpoint_group_key(Channel::Game, Some(&device)),
+            endpoint_group_key(Channel::Chat, Some(&device))
+        );
+    }
+}
+
 #[cfg(not(windows))]
 mod mock {
     use super::*;

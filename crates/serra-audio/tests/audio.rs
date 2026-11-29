@@ -1,8 +1,8 @@
 #![cfg(not(windows))]
 
 use serra_audio::{
-    factory_eq_presets, AudioBackend, Channel, ChannelState, EqBand, EqPreset, Mixer, MixerState,
-    MockBackend, PerGamePreset, ALL_CHANNELS,
+    factory_eq_presets, AudioBackend, Channel, ChannelState, Direction, EqBand, EqPreset, Mixer,
+    MixerState, MockBackend, PerGamePreset, ALL_CHANNELS,
 };
 use std::collections::HashMap;
 
@@ -12,6 +12,17 @@ fn channel_state_defaults_are_unity_and_unmuted() {
     assert_eq!(state.level, 1.0);
     assert!(!state.muted);
     assert_eq!(state.output_device, None);
+}
+
+#[test]
+fn channel_directions_distinguish_mic_from_outputs() {
+    assert_eq!(Channel::Mic.direction(), Direction::Input);
+    assert!(Channel::Mic.is_input());
+
+    for channel in [Channel::Game, Channel::Chat, Channel::Media, Channel::Aux] {
+        assert_eq!(channel.direction(), Direction::Output);
+        assert!(!channel.is_input());
+    }
 }
 
 #[test]

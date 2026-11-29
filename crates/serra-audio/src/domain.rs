@@ -19,6 +19,25 @@ pub enum Channel {
     Aux,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Direction {
+    Input,
+    Output,
+}
+
+impl Channel {
+    pub const fn direction(self) -> Direction {
+        match self {
+            Self::Mic => Direction::Input,
+            Self::Game | Self::Chat | Self::Media | Self::Aux => Direction::Output,
+        }
+    }
+
+    pub const fn is_input(self) -> bool {
+        matches!(self.direction(), Direction::Input)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct DeviceId(pub String);
