@@ -148,6 +148,14 @@ pub fn audio_set_spatial(shell: State<'_, Shell>, mode: SpatialMode) -> CmdResul
     lock(&shell)?.set_spatial(mode).map_err(err)
 }
 
+#[cfg_attr(not(target_os = "linux"), tauri::command)]
+pub fn audio_set_spatial_hrtf(
+    shell: State<'_, Shell>,
+    dataset_id: String,
+) -> CmdResult<MixerState> {
+    lock(&shell)?.set_spatial_hrtf(dataset_id).map_err(err)
+}
+
 #[tauri::command]
 pub fn audio_set_mic_chain(shell: State<'_, Shell>, patch: MicChainPatch) -> CmdResult<MicChain> {
     Ok(lock(&shell)?.set_mic_chain(patch))

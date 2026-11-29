@@ -1,4 +1,4 @@
-use crate::{Channel, EqPreset, MixerState, PerGamePreset, ALL_CHANNELS};
+use crate::{Channel, EqPreset, MixerState, PerGamePreset, SpatialSettings, ALL_CHANNELS};
 use std::collections::HashMap;
 use thiserror::Error;
 
@@ -19,7 +19,6 @@ pub enum ValidationError {
 pub struct Mixer {
     state: MixerState,
     channel_eq: HashMap<Channel, EqPreset>,
-    spatial_enabled: bool,
 }
 
 impl Default for Mixer {
@@ -34,7 +33,6 @@ impl Mixer {
         Self {
             state,
             channel_eq: HashMap::new(),
-            spatial_enabled: false,
         }
     }
 
@@ -52,7 +50,15 @@ impl Mixer {
     }
 
     pub fn spatial_enabled(&self) -> bool {
-        self.spatial_enabled
+        self.state.spatial.is_enabled()
+    }
+
+    pub fn spatial_settings(&self) -> &SpatialSettings {
+        &self.state.spatial
+    }
+
+    pub fn set_spatial_settings(&mut self, settings: SpatialSettings) {
+        self.state.spatial = settings;
     }
 
     pub fn apply_eq_preset(
@@ -70,7 +76,11 @@ impl Mixer {
             validate_eq(eq)?;
         }
         self.channel_eq = preset.channel_eq.clone();
-        self.spatial_enabled = preset.spatial_enabled;
+        self.state.spatial = if preset.spatial_enabled {
+            SpatialSettings::steam_audio_default()
+        } else {
+            SpatialSettings::default()
+        };
         Ok(())
     }
 }

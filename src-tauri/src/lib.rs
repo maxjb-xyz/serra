@@ -182,6 +182,7 @@ mod app {
                 commands::audio_set_eq_enabled,
                 commands::audio_reset_eq,
                 commands::audio_set_spatial,
+                commands::audio_set_spatial_hrtf,
                 commands::audio_set_mic_chain,
                 commands::audio_set_monitor,
                 commands::audio_apply_general_preset,
