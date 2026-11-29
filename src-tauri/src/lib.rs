@@ -255,17 +255,17 @@ mod app {
             .name("serra-game-watcher".into())
             .spawn(move || {
                 while let Ok(event) = changes.recv() {
-                    let (active, preset) = {
-                        let shell = app.state::<commands::DetectState>();
-                        match shell.lock() {
-                            Ok(mut shell) => match shell.handle_event(event) {
-                                Ok(update) => update,
-                                Err(error) => {
-                                    eprintln!("serra: game detection update failed: {error:#}");
-                                    continue;
-                                }
-                            },
-                            Err(_) => break,
+                    let detect_shell = app.state::<commands::DetectState>();
+                    let update = match detect_shell.lock() {
+                        Ok(mut shell) => shell.handle_event(event),
+                        Err(_) => break,
+                    };
+                    drop(detect_shell);
+                    let (active, preset) = match update {
+                        Ok(update) => update,
+                        Err(error) => {
+                            eprintln!("serra: game detection update failed: {error:#}");
+                            continue;
                         }
                     };
                     let mut active = active;
@@ -273,13 +273,12 @@ mod app {
                     // is auto-apply on.
                     if let Some(preset) = preset {
                         let game_id = preset.game_id.clone();
-                        let mixer = {
-                            let shell = app.state::<commands::Shell>();
-                            match shell.lock() {
-                                Ok(mut shell) => shell.apply_game_preset(preset),
-                                Err(_) => break,
-                            }
+                        let audio_shell = app.state::<commands::Shell>();
+                        let mixer = match audio_shell.lock() {
+                            Ok(mut shell) => shell.apply_game_preset(preset),
+                            Err(_) => break,
                         };
+                        drop(audio_shell);
                         match mixer {
                             Ok(mixer) => {
                                 let detect = app.state::<commands::DetectState>();
