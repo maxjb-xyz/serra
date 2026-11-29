@@ -2,14 +2,18 @@
  * Read design tokens back out of CSS (defined once in src/theme/index.css)
  * for places Tailwind classes can't reach, like <canvas> drawing.
  */
-export type ColorToken = "bg" | "surface" | "surface-2" | "border" | "text" | "muted" | "accent" | "clip" | "danger";
+export type ColorToken =
+  | "bg" | "surface" | "surface-2" | "border" | "text" | "muted"
+  | "accent" | "ch-game" | "ch-chat" | "ch-media" | "ch-aux" | "ch-mic"
+  | "clip" | "danger";
 
 const cache = new Map<ColorToken, string>();
 
 export function color(token: ColorToken): string {
   let v = cache.get(token);
   if (!v) {
-    v = getComputedStyle(document.documentElement).getPropertyValue(`--color-${token}`).trim() || "transparent";
+    const property = token === "accent" ? "--accent" : `--color-${token}`;
+    v = getComputedStyle(document.documentElement).getPropertyValue(property).trim() || "transparent";
     cache.set(token, v);
   }
   return v;

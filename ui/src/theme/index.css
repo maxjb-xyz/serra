@@ -1,29 +1,51 @@
-@import "@fontsource-variable/geist";
-@import "@fontsource-variable/geist-mono";
+@import "@fontsource-variable/inter";
+@import "@fontsource-variable/jetbrains-mono";
 @import "tailwindcss";
 
-/*
- * Serra design tokens (docs/serra-overview.md → UI / design).
- * The default Tailwind palette is cleared on purpose: components may only use
- * these named colors (bg-surface, text-muted, border-border/60, ...).
- * Canvas code reads the same values back via getComputedStyle (src/theme/tokens.ts).
- */
+:root {
+  --accent: #3d8bff;
+  --accent-soft: color-mix(in oklab, var(--accent) 12%, transparent);
+  --accent-line: color-mix(in oklab, var(--accent) 32%, transparent);
+  --accent-glow: color-mix(in oklab, var(--accent) 35%, transparent);
+  --ascii-density: 0.75;
+}
+
 @theme static {
   --color-*: initial;
-  --color-bg: #0b0d10;
-  --color-surface: #13161c;
-  --color-surface-2: #1b2028;
-  --color-border: #2b323c;
-  --color-text: #e6e9ed;
-  --color-muted: #8b939e;
-  --color-accent: #7ed8c8;
-  --color-clip: #e8b86d;
-  --color-danger: #e57373;
+  --font-sans: "Inter Variable", "Inter", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono Variable", "JetBrains Mono", ui-monospace, monospace;
 
-  /* Swap these to change type families; keep the variable names. */
-  --font-sans: "Geist Variable", "Geist", "Inter", ui-sans-serif, system-ui, "Segoe UI", sans-serif;
-  --font-mono: "Geist Mono Variable", "Geist Mono", ui-monospace, "Cascadia Mono", "Consolas", monospace;
+  --color-canvas: #000000;
+  --color-panel: rgb(6 6 8 / 0.82);
+  --color-popover: #0b0b0e;
+  --color-input: #0b0b0e;
+  --color-hairline: rgb(255 255 255 / 0.06);
+  --color-hairline-strong: rgb(255 255 255 / 0.1);
+  --color-fg: #e8e8ea;
+  --color-fg-muted: #8b8c92;
+  --color-fg-subtle: #6b6c72;
+  --color-accent: var(--accent);
+  --color-accent-soft: var(--accent-soft);
+  --color-accent-line: var(--accent-line);
+  --color-ch-game: #5b9cff;
+  --color-ch-chat: #b388ff;
+  --color-ch-media: #ff6fb5;
+  --color-ch-aux: #2fd6e0;
+  --color-ch-mic: #3ee08a;
+  --color-clip: #ffb347;
+  --color-danger: #ff5c5c;
 
+  /* Compatibility names used by the pre-v2 components during the staged migration. */
+  --color-bg: var(--color-canvas);
+  --color-surface: var(--color-panel);
+  --color-surface-2: var(--color-input);
+  --color-border: var(--color-hairline-strong);
+  --color-text: var(--color-fg);
+  --color-muted: var(--color-fg-muted);
+
+  --radius-control: 8px;
+  --radius-row: 10px;
+  --radius-panel: 14px;
   --text-2xs: 11px;
   --text-2xs--line-height: 14px;
   --text-xs: 12px;
@@ -34,83 +56,42 @@
   --text-title--line-height: 20px;
   --text-title-lg: 16px;
   --text-title-lg--line-height: 22px;
-
-  /* Motion spec */
-  --ease-heavy: cubic-bezier(0.16, 1, 0.3, 1); /* preset/scene apply, no bounce */
-  --ease-mech: cubic-bezier(0.3, 0, 0.2, 1); /* sliders/mutes, mechanical */
+  --ease-heavy: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-mech: cubic-bezier(0.3, 0, 0.2, 1);
 }
 
 @layer base {
-  html,
-  body,
-  #root {
-    height: 100%;
-  }
-  body {
-    @apply bg-bg font-sans text-sm text-text antialiased;
-    margin: 0;
-    overflow: hidden;
-    user-select: none;
-    -webkit-font-smoothing: antialiased;
-  }
-  *,
-  ::before,
-  ::after {
-    border-color: color-mix(in srgb, var(--color-border) 60%, transparent);
-  }
-  :focus-visible {
-    outline: 1px solid var(--color-accent);
-    outline-offset: 2px;
-  }
-  ::selection {
-    background: color-mix(in srgb, var(--color-accent) 30%, transparent);
-  }
-  ::-webkit-scrollbar {
-    width: 8px;
-    height: 8px;
-  }
-  ::-webkit-scrollbar-thumb {
-    background: var(--color-surface-2);
-    border-radius: 4px;
-  }
-  ::-webkit-scrollbar-track {
-    background: transparent;
-  }
-  select option {
-    background: var(--color-surface-2);
-    color: var(--color-text);
-  }
-  input[type="number"]::-webkit-inner-spin-button {
-    -webkit-appearance: none;
-  }
+  html, body, #root { height: 100%; }
+  html, body { background: var(--color-canvas); color: var(--color-fg); font-family: var(--font-sans); }
+  body { margin: 0; overflow: hidden; user-select: none; -webkit-font-smoothing: antialiased; }
+  *, ::before, ::after { border-color: var(--color-hairline); }
+  :focus-visible { outline: 1px solid var(--accent); outline-offset: 2px; }
+  ::selection { background: var(--accent-line); }
+  ::-webkit-scrollbar { width: 8px; height: 8px; }
+  ::-webkit-scrollbar-thumb { background: var(--color-hairline-strong); border-radius: 4px; }
+  ::-webkit-scrollbar-track { background: transparent; }
+  select option { background: var(--color-popover); color: var(--color-fg); }
+  input[type="number"]::-webkit-inner-spin-button { -webkit-appearance: none; }
 }
 
-@utility tabular {
-  font-variant-numeric: tabular-nums;
+@layer components {
+  .panel { border: 1px solid rgb(255 255 255 / 0.08); border-radius: var(--radius-panel); background: var(--color-panel); backdrop-filter: blur(8px); }
+  .panel-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 14px 20px; border-bottom: 1px solid var(--color-hairline); }
+  .glow-accent { box-shadow: 0 0 0 1px var(--accent-line), 0 0 22px var(--accent-glow); }
+  .slider { -webkit-appearance: none; appearance: none; width: 100%; height: 20px; background: transparent; margin: 0; }
+  .slider::-webkit-slider-runnable-track { height: 2px; background: linear-gradient(90deg, var(--c) var(--p), rgb(255 255 255 / .1) var(--p)); }
+  .slider::-webkit-slider-thumb { -webkit-appearance: none; width: 10px; height: 18px; margin-top: -8px; border-radius: 3px; background: #fff; box-shadow: 0 0 0 3px #000, 0 0 14px var(--c); }
+  .slider::-moz-range-track { height: 2px; background: rgb(255 255 255 / .1); }
+  .slider::-moz-range-progress { height: 2px; background: var(--c); }
+  .slider::-moz-range-thumb { width: 10px; height: 18px; border: 0; border-radius: 3px; background: #fff; box-shadow: 0 0 14px var(--c); }
+  .slider:focus-visible { outline: 1px dashed var(--c); outline-offset: 4px; }
 }
 
-/* Title bar drag region (Tauri: decorations off, data-tauri-drag-region). */
-@utility drag-region {
-  -webkit-app-region: drag;
-  app-region: drag;
-}
-@utility no-drag {
-  -webkit-app-region: no-drag;
-  app-region: no-drag;
-}
+@utility tabular { font-variant-numeric: tabular-nums; }
+@utility drag-region { -webkit-app-region: drag; app-region: drag; }
+@utility no-drag { -webkit-app-region: no-drag; app-region: no-drag; }
 
-/* Reduced motion: state still changes, flourishes skip. */
 @media (prefers-reduced-motion: reduce) {
-  html:not([data-motion="full"]) *,
-  html:not([data-motion="full"]) ::before,
-  html:not([data-motion="full"]) ::after {
-    transition-duration: 0ms !important;
-    animation-duration: 0ms !important;
-  }
+  html:not([data-motion="full"]) *, html:not([data-motion="full"]) ::before, html:not([data-motion="full"]) ::after { transition-duration: 0ms !important; animation-duration: 0ms !important; }
 }
-html[data-motion="reduced"] *,
-html[data-motion="reduced"] ::before,
-html[data-motion="reduced"] ::after {
-  transition-duration: 0ms !important;
-  animation-duration: 0ms !important;
-}
+html[data-motion="reduced"] *, html[data-motion="reduced"] ::before, html[data-motion="reduced"] ::after { transition-duration: 0ms !important; animation-duration: 0ms !important; }
