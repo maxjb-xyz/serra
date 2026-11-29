@@ -15,6 +15,7 @@ import type {
   EventName,
   GamePreset,
   GeneralPreset,
+  HotkeyBinding,
   MeterFrame,
   MixerState,
   SceneState,
@@ -280,6 +281,12 @@ let settings: Settings = {
   launchOnStartup: false,
 };
 
+let hotkeys = [
+  { id: "save-clip", label: "Save replay clip", combo: buffer.hotkey },
+  { id: "toggle-mute", label: "Toggle Game mute", combo: "Ctrl+Alt+M" },
+  { id: "switch-scene", label: "Switch scene", combo: "Ctrl+Alt+S" },
+] as HotkeyBinding[];
+
 let activeGame: ActiveGamePreset | null = null;
 
 // ───────────────────────────── helpers ─────────────────────────────
@@ -468,6 +475,14 @@ export const getSettings = () => clone(settings);
 export function setSettings(patch: Partial<Settings>) {
   settings = { ...settings, ...patch };
   return clone(settings);
+}
+
+export const listHotkeys = () => clone(hotkeys);
+export function setHotkey(id: HotkeyBinding["id"], combo: string) {
+  const conflict = hotkeys.find((binding) => binding.id !== id && binding.combo === combo);
+  if (conflict) throw new Error(`${combo} is already assigned to ${conflict.label}`);
+  hotkeys = hotkeys.map((binding) => binding.id === id ? { ...binding, combo } : binding);
+  return clone(hotkeys);
 }
 
 // ───────────────────────────── mock-only controls ─────────────────────────────
