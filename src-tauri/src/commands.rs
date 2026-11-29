@@ -10,6 +10,7 @@ use crate::dto::{
     meter_frames, AudioEndpoint, Channel, ChannelState, GamePreset, GeneralPreset, MeterFrame,
     MicChain, MicChainPatch, MixerState, MonitorMix, MonitorPatch, SpatialMode,
 };
+use crate::scenes_state::ScenesShell;
 use crate::state::AudioShell;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
@@ -21,6 +22,7 @@ use tauri::{AppHandle, Emitter, State};
 pub type Shell = Mutex<AudioShell>;
 pub type CaptureState = Mutex<CaptureShell>;
 pub type DevicesState = Mutex<DevicesShell>;
+pub type ScenesState = Mutex<ScenesShell>;
 /// Errors cross IPC as plain strings; the UI's `report()` shows them.
 type CmdResult<T> = Result<T, String>;
 
@@ -44,6 +46,12 @@ fn lock_devices<'a>(shell: &'a State<'_, DevicesState>) -> CmdResult<MutexGuard<
     shell
         .lock()
         .map_err(|_| "devices state is poisoned (a previous command panicked)".to_owned())
+}
+
+fn lock_scenes<'a>(shell: &'a State<'_, ScenesState>) -> CmdResult<MutexGuard<'a, ScenesShell>> {
+    shell
+        .lock()
+        .map_err(|_| "scenes state is poisoned (a previous command panicked)".to_owned())
 }
 
 fn emit_event<T: serde::Serialize + Clone>(app: &AppHandle, name: &str, payload: &T) {
@@ -332,4 +340,67 @@ pub fn devices_update(
         .map_err(|error| error.to_string())?;
     emit_event(&app, "devices-changed", &devices);
     Ok(devices)
+}
+
+// ───────────────────────────── scenes ─────────────────────────────
+
+#[tauri::command]
+pub fn scenes_get(shell: State<'_, ScenesState>) -> CmdResult<serra_scenes::SceneState> {
+    Ok(lock_scenes(&shell)?.state())
+}
+
+#[tauri::command]
+pub fn scenes_toggle(
+    app: AppHandle,
+    shell: State<'_, ScenesState>,
+    enabled: Option<bool>,
+) -> CmdResult<serra_scenes::SceneState> {
+    let state = lock_scenes(&shell)?.toggle(enabled);
+    emit_event(&app, "scene-changed", &state);
+    Ok(state)
+}
+
+#[tauri::command]
+pub fn scenes_set_active(
+    app: AppHandle,
+    shell: State<'_, ScenesState>,
+    id: Option<serra_scenes::SceneId>,
+) -> CmdResult<serra_scenes::SceneState> {
+    let state = lock_scenes(&shell)?.set_active(id).map_err(err)?;
+    emit_event(&app, "scene-changed", &state);
+    Ok(state)
+}
+
+#[tauri::command]
+pub fn scenes_update(
+    app: AppHandle,
+    shell: State<'_, ScenesState>,
+    id: serra_scenes::SceneId,
+    patch: serra_scenes::ScenePatch,
+) -> CmdResult<serra_scenes::SceneState> {
+    let state = lock_scenes(&shell)?.update(id, patch).map_err(err)?;
+    emit_event(&app, "scene-changed", &state);
+    Ok(state)
+}
+
+#[tauri::command]
+pub fn scenes_create(
+    app: AppHandle,
+    shell: State<'_, ScenesState>,
+    name: String,
+) -> CmdResult<serra_scenes::SceneState> {
+    let state = lock_scenes(&shell)?.create(name);
+    emit_event(&app, "scene-changed", &state);
+    Ok(state)
+}
+
+#[tauri::command]
+pub fn scenes_delete(
+    app: AppHandle,
+    shell: State<'_, ScenesState>,
+    id: serra_scenes::SceneId,
+) -> CmdResult<serra_scenes::SceneState> {
+    let state = lock_scenes(&shell)?.delete(id).map_err(err)?;
+    emit_event(&app, "scene-changed", &state);
+    Ok(state)
 }

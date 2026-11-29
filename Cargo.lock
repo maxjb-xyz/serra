@@ -2783,6 +2783,7 @@ dependencies = [
  "serra-audio",
  "serra-capture",
  "serra-devices",
+ "serra-scenes",
  "tauri",
  "tauri-build",
  "windows 0.58.0",

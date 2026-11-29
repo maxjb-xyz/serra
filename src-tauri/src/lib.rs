@@ -8,6 +8,7 @@ mod capture_state;
 mod devices_state;
 mod dto;
 mod engine;
+mod scenes_state;
 mod state;
 
 #[cfg(not(target_os = "linux"))]
@@ -24,6 +25,7 @@ mod app {
     use crate::commands::{self, MeterStreams};
     use crate::devices_state::DevicesShell;
     use crate::engine::AudioEngine;
+    use crate::scenes_state::ScenesShell;
     use crate::state::AudioShell;
     use crate::tray;
     use serra_audio::{DeviceChange, DeviceChangeCallback};
@@ -107,6 +109,7 @@ mod app {
                     let _ = peripheral_tx.send(id);
                 })?;
                 app.manage(Mutex::new(devices));
+                app.manage(Mutex::new(ScenesShell::default()));
                 spawn_device_watcher(handle.clone(), change_rx)?;
                 spawn_devices_watcher(handle.clone(), peripheral_rx)?;
                 tray::init(&handle)?;
@@ -149,6 +152,12 @@ mod app {
                 commands::capture_set_buffer,
                 commands::devices_list,
                 commands::devices_update,
+                commands::scenes_get,
+                commands::scenes_toggle,
+                commands::scenes_set_active,
+                commands::scenes_update,
+                commands::scenes_create,
+                commands::scenes_delete,
             ])
             .run(tauri::generate_context!())
             .expect("error while running Serra");
