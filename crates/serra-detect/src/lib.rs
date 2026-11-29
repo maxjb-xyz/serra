@@ -297,8 +297,7 @@ mod platform {
 #[cfg(windows)]
 pub use platform::WindowsProcessWatcher;
 
-#[cfg(not(windows))]
-mod platform {
+mod mock {
     use super::*;
     use std::sync::{Arc, Mutex};
 
@@ -393,8 +392,7 @@ mod platform {
     }
 }
 
-#[cfg(not(windows))]
-pub use platform::MockProcessWatcher;
+pub use mock::MockProcessWatcher;
 
 #[cfg(test)]
 mod tests {
