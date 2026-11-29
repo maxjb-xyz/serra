@@ -30,6 +30,9 @@
   },
   "bundle": {
     "active": true,
+    "resources": {
+      "../presets/": "presets/"
+    },
     "targets": "all",
     "category": "Utility",
     "shortDescription": "Gamer console for sound, clips, and peripherals",

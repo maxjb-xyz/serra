@@ -2782,6 +2782,7 @@ dependencies = [
  "serde_json",
  "serra-audio",
  "serra-capture",
+ "serra-detect",
  "serra-devices",
  "serra-scenes",
  "tauri",
