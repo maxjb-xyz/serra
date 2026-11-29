@@ -1,0 +1,196 @@
+//! `#[tauri::command]` handlers — thin wrappers over [`AudioShell`]. Names match the comments in
+//! `ui/src/lib/api.ts`. Arguments arrive camelCase from JS and are mapped to snake_case by Tauri.
+//!
+//! Only Sound (serra-audio) is wired. Detect / clips / devices / scenes / settings commands land
+//! with their crates (milestones 2–5, 7); until then the UI serves those from its mock.
+
+use crate::dto::{
+    meter_frames, AudioEndpoint, Channel, ChannelState, GamePreset, GeneralPreset, MeterFrame,
+    MicChain, MicChainPatch, MixerState, MonitorMix, MonitorPatch, SpatialMode,
+};
+use crate::state::AudioShell;
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::Duration;
+use tauri::ipc::Channel as IpcChannel;
+use tauri::{AppHandle, Emitter, State};
+
+pub type Shell = Mutex<AudioShell>;
+/// Errors cross IPC as plain strings; the UI's `report()` shows them.
+type CmdResult<T> = Result<T, String>;
+
+fn lock<'a>(shell: &'a State<'_, Shell>) -> CmdResult<MutexGuard<'a, AudioShell>> {
+    shell
+        .lock()
+        .map_err(|_| "audio state is poisoned (a previous command panicked)".to_owned())
+}
+
+fn err(error: anyhow::Error) -> String {
+    format!("{error:#}")
+}
+
+/// Emits `mixer-changed` so every view picks up a mix change it didn't initiate.
+fn emit_mixer_changed(app: &AppHandle, state: &MixerState) {
+    if let Err(error) = app.emit("mixer-changed", state) {
+        eprintln!("serra: failed to emit mixer-changed: {error}");
+    }
+}
+
+#[tauri::command]
+pub fn audio_get_mixer(shell: State<'_, Shell>) -> CmdResult<MixerState> {
+    Ok(lock(&shell)?.snapshot())
+}
+
+#[tauri::command]
+pub fn audio_list_endpoints(shell: State<'_, Shell>) -> CmdResult<Vec<AudioEndpoint>> {
+    lock(&shell)?.refresh_endpoints().map_err(err)
+}
+
+#[tauri::command]
+pub fn audio_set_level(
+    shell: State<'_, Shell>,
+    channel: Channel,
+    level: f32,
+) -> CmdResult<ChannelState> {
+    lock(&shell)?.set_level(channel, level).map_err(err)
+}
+
+#[tauri::command]
+pub fn audio_toggle_mute(shell: State<'_, Shell>, channel: Channel) -> CmdResult<ChannelState> {
+    lock(&shell)?.toggle_mute(channel).map_err(err)
+}
+
+#[tauri::command]
+pub fn audio_set_endpoint(
+    shell: State<'_, Shell>,
+    channel: Channel,
+    endpoint: String,
+) -> CmdResult<ChannelState> {
+    lock(&shell)?.set_endpoint(channel, endpoint).map_err(err)
+}
+
+#[tauri::command]
+pub fn audio_set_eq_band(
+    shell: State<'_, Shell>,
+    channel: Channel,
+    band: usize,
+    db: f32,
+) -> CmdResult<ChannelState> {
+    lock(&shell)?.set_eq_band(channel, band, db).map_err(err)
+}
+
+#[tauri::command]
+pub fn audio_set_eq_enabled(
+    shell: State<'_, Shell>,
+    channel: Channel,
+    enabled: bool,
+) -> CmdResult<ChannelState> {
+    lock(&shell)?.set_eq_enabled(channel, enabled).map_err(err)
+}
+
+#[tauri::command]
+pub fn audio_reset_eq(shell: State<'_, Shell>, channel: Channel) -> CmdResult<ChannelState> {
+    lock(&shell)?.reset_eq(channel).map_err(err)
+}
+
+#[tauri::command]
+pub fn audio_set_spatial(shell: State<'_, Shell>, mode: SpatialMode) -> CmdResult<MixerState> {
+    lock(&shell)?.set_spatial(mode).map_err(err)
+}
+
+#[tauri::command]
+pub fn audio_set_mic_chain(shell: State<'_, Shell>, patch: MicChainPatch) -> CmdResult<MicChain> {
+    Ok(lock(&shell)?.set_mic_chain(patch))
+}
+
+#[tauri::command]
+pub fn audio_set_monitor(shell: State<'_, Shell>, patch: MonitorPatch) -> CmdResult<MonitorMix> {
+    lock(&shell)?.set_monitor(patch).map_err(err)
+}
+
+#[tauri::command]
+pub fn audio_apply_general_preset(
+    app: AppHandle,
+    shell: State<'_, Shell>,
+    preset: GeneralPreset,
+) -> CmdResult<MixerState> {
+    let state = lock(&shell)?.apply_general_preset(preset).map_err(err)?;
+    emit_mixer_changed(&app, &state);
+    Ok(state)
+}
+
+/// TODO(milestone-2): take just the preset id and resolve it from the serra-detect / preset
+/// catalog. Until that exists the catalog lives in the UI and the full preset is sent.
+#[tauri::command]
+pub fn presets_apply_game(
+    app: AppHandle,
+    shell: State<'_, Shell>,
+    preset: GamePreset,
+) -> CmdResult<MixerState> {
+    let state = lock(&shell)?.apply_game_preset(preset).map_err(err)?;
+    emit_mixer_changed(&app, &state);
+    Ok(state)
+}
+
+// ───────────────────────────── meter streaming ─────────────────────────────
+
+/// ~60 Hz, matching the canvas meters' frame loop.
+const METER_INTERVAL: Duration = Duration::from_millis(16);
+/// Back-off while the backend is erroring (e.g. no audio device), to avoid a hot loop.
+const METER_RETRY: Duration = Duration::from_secs(1);
+
+/// Active meter streams, keyed by the id returned to the UI.
+#[derive(Default)]
+pub struct MeterStreams {
+    next_id: AtomicU32,
+    active: Mutex<HashMap<u32, Arc<AtomicBool>>>,
+}
+
+/// Starts streaming `MeterFrame[]` over a Tauri channel until `audio_unsubscribe_meters` is
+/// called or the webview drops the channel.
+#[tauri::command]
+pub fn audio_subscribe_meters(
+    shell: State<'_, Shell>,
+    streams: State<'_, MeterStreams>,
+    on_frames: IpcChannel<Vec<MeterFrame>>,
+) -> CmdResult<u32> {
+    let engine = lock(&shell)?.engine().clone();
+    let id = streams.next_id.fetch_add(1, Ordering::Relaxed);
+    let stop = Arc::new(AtomicBool::new(false));
+    streams
+        .active
+        .lock()
+        .map_err(|_| "meter registry poisoned".to_owned())?
+        .insert(id, stop.clone());
+    std::thread::Builder::new()
+        .name(format!("serra-meters-{id}"))
+        .spawn(move || {
+            while !stop.load(Ordering::Relaxed) {
+                match engine.read_meters() {
+                    Ok(peaks) => {
+                        if on_frames.send(meter_frames(&peaks)).is_err() {
+                            break;
+                        }
+                        std::thread::sleep(METER_INTERVAL);
+                    }
+                    Err(_) => std::thread::sleep(METER_RETRY),
+                }
+            }
+        })
+        .map_err(|e| format!("failed to start meter stream: {e}"))?;
+    Ok(id)
+}
+
+#[tauri::command]
+pub fn audio_unsubscribe_meters(streams: State<'_, MeterStreams>, id: u32) -> CmdResult<()> {
+    if let Some(stop) = streams
+        .active
+        .lock()
+        .map_err(|_| "meter registry poisoned".to_owned())?
+        .remove(&id)
+    {
+        stop.store(true, Ordering::Relaxed);
+    }
+    Ok(())
+}

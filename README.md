@@ -37,6 +37,8 @@ cd ui && npm install && npm run dev
 cd src-tauri && cargo tauri dev
 ```
 
+`cargo tauri` comes from the Tauri CLI (`cargo install tauri-cli --version "^2"`). `cargo tauri dev` starts the Vite dev server itself (port 1420) and `cargo tauri build` builds `ui/dist` first. The shell targets Windows; on Linux only its platform-neutral glue is compiled and tested for now.
+
 ## Current device/preset support
 
 See [docs/device-support.md](docs/device-support.md) for the live support matrix (updated as devices are added).
