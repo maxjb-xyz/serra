@@ -260,7 +260,6 @@ mod app {
                         Ok(mut shell) => shell.handle_event(event),
                         Err(_) => break,
                     };
-                    drop(detect_shell);
                     let (active, preset) = match update {
                         Ok(update) => update,
                         Err(error) => {
@@ -278,7 +277,6 @@ mod app {
                             Ok(mut shell) => shell.apply_game_preset(preset),
                             Err(_) => break,
                         };
-                        drop(audio_shell);
                         match mixer {
                             Ok(mixer) => {
                                 let detect = app.state::<commands::DetectState>();

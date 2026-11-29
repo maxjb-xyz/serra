@@ -7,20 +7,16 @@ use serra_detect::{DetectionEvent, GameCatalog, GameDetector, GameId};
 use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 
+// `GameDetector::subscribe` is generic, so the crate trait is not object-safe for storage as a
+// trait object below. `lib.rs` subscribes directly on the concrete detector it owns (before
+// handing it to `DetectShell::new`), so this seam only needs the object-safe half of the trait.
 trait DetectDriver: Send {
     fn current_foreground_game(&self) -> Result<Option<GameId>>;
-    fn subscribe(&self, callback: Box<dyn Fn(DetectionEvent) + Send + 'static>) -> Result<()>;
 }
 
-// `GameDetector::subscribe` is generic, so the crate trait is not object-safe. This small seam is
-// the same adapter pattern DevicesShell uses around DeviceBackend.
 impl<T: GameDetector + Send> DetectDriver for T {
     fn current_foreground_game(&self) -> Result<Option<GameId>> {
         GameDetector::current_foreground_game(self)
-    }
-
-    fn subscribe(&self, callback: Box<dyn Fn(DetectionEvent) + Send + 'static>) -> Result<()> {
-        GameDetector::subscribe(self, callback)
     }
 }
 
@@ -73,10 +69,6 @@ impl DetectShell {
             active: None,
             dismissed: HashSet::new(),
         }
-    }
-
-    pub fn subscribe(&self, callback: impl Fn(DetectionEvent) + Send + 'static) -> Result<()> {
-        self.driver.subscribe(Box::new(callback))
     }
 
     pub fn catalog(&self) -> Vec<DetectedGameDto> {
@@ -169,16 +161,22 @@ impl DetectShell {
 }
 
 fn catalog_dto(entry: &serra_detect::GameCatalogEntry) -> DetectedGameDto {
+    // Mirrors serra-detect's own resolution order (exe name, then window-title fallback) for which
+    // signal would actually identify this catalog entry at runtime. `steam_app_id` is carried as
+    // metadata on every match kind, not a distinct detection path of its own.
+    let matched_by = if !entry.exe_names.is_empty() {
+        MatchKind::Exe
+    } else if !entry.window_title_patterns.is_empty() {
+        MatchKind::WindowTitle
+    } else {
+        MatchKind::SteamAppId
+    };
     DetectedGameDto {
         id: entry.game_id.0.clone(),
         name: entry.display_name.clone(),
         exe: entry.exe_names.first().cloned().unwrap_or_default(),
         steam_app_id: entry.steam_app_id.map(|id| id.0),
-        matched_by: if entry.steam_app_id.is_some() {
-            MatchKind::SteamAppId
-        } else {
-            MatchKind::Exe
-        },
+        matched_by,
     }
 }
 
@@ -217,6 +215,44 @@ mod tests {
     use super::*;
     use serra_detect::DetectedGame;
     use std::sync::atomic::{AtomicUsize, Ordering};
+
+    #[test]
+    fn catalog_dto_matched_by_reflects_the_entry_s_real_resolution_path() {
+        use serra_detect::{GameCatalogEntry, SteamAppId};
+
+        let exe_and_steam = GameCatalogEntry {
+            game_id: GameId::new("cs2"),
+            display_name: "Counter-Strike 2".to_owned(),
+            exe_names: vec!["cs2.exe".to_owned()],
+            steam_app_id: Some(SteamAppId(730)),
+            window_title_patterns: vec!["Counter-Strike 2".to_owned()],
+        };
+        assert_eq!(catalog_dto(&exe_and_steam).matched_by, MatchKind::Exe);
+
+        let window_title_only = GameCatalogEntry {
+            game_id: GameId::new("mystery-game"),
+            display_name: "Mystery Game".to_owned(),
+            exe_names: vec![],
+            steam_app_id: None,
+            window_title_patterns: vec!["Mystery Game".to_owned()],
+        };
+        assert_eq!(
+            catalog_dto(&window_title_only).matched_by,
+            MatchKind::WindowTitle
+        );
+
+        let steam_id_only = GameCatalogEntry {
+            game_id: GameId::new("steam-only"),
+            display_name: "Steam Only".to_owned(),
+            exe_names: vec![],
+            steam_app_id: Some(SteamAppId(1)),
+            window_title_patterns: vec![],
+        };
+        assert_eq!(
+            catalog_dto(&steam_id_only).matched_by,
+            MatchKind::SteamAppId
+        );
+    }
 
     static NEXT_FIXTURE: AtomicUsize = AtomicUsize::new(0);
 
