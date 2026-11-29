@@ -214,3 +214,14 @@ Milestones 1–5 do not need a driver cert. Start the EV certificate during mile
 **Study (real projects):** [OBS Studio](https://github.com/obsproject/obs-studio) / libobs (replay buffer, encoders, GPL), [EarTrumpet](https://github.com/File-New-Project/EarTrumpet) (Windows per-app audio UX), [EqualizerAPO](https://sourceforge.net/projects/equalizerapo/) (APOs, EQ), [RNNoise](https://gitlab.xiph.org/xiph/rnnoise) and [DeepFilterNet](https://github.com/Rikorose/DeepFilterNet) (mic cleanup), [OpenAL Soft](https://github.com/kcat/openal-soft) and [libmysofa](https://github.com/hoene/libmysofa) (HRTF), [OpenRGB](https://gitlab.com/OpenRGBDevelopers/OpenRGB) (lighting, SDK, GPL), [QMK](https://github.com/qmk/qmk_firmware) / [VIA](https://www.caniusevia.com/) / [Vial](https://get.vial.today/), [libratbag](https://github.com/libratbag/libratbag) + [Piper](https://github.com/libratbag/piper), [Solaar](https://github.com/pwr-Solaar/Solaar), [Playnite](https://github.com/JosefNemec/Playnite) (detection), [ShareX](https://github.com/ShareX/ShareX) (capture/export UX), [hidapi](https://github.com/libusb/hidapi). Product UX to look at, not code to copy: SteelSeries Sonar (especially per-game audio presets), Wave Link, Medal, NVIDIA ShadowPlay / Share.
 
 Intended public URLs, when you choose to register them: `playserra.com` and `serra.gg`. Don't register either until you mean to.
+
+## Addendum: Spatial audio decision (supersedes "OpenAL Soft / libmysofa" in the body text above)
+
+Maximus's direction for the spatial audio renderer (milestone 6):
+
+- **Engine:** [Steam Audio](https://valvesoftware.github.io/steam-audio/) (Apache 2.0, v4.8.1+) via the [`audionimbus`](https://crates.io/crates/audionimbus) Rust crate — not OpenAL Soft as the primary path.
+- **Rendering model:** treat each channel of the game's 7.1 output as a virtual speaker; render to binaural stereo with a small block size (128–256 samples at 48 kHz) and **bilinear HRTF interpolation** (not nearest-neighbor).
+- **HRTF datasets:** bundle **SADIE II** (Apache 2.0) as the default set; ship a few alternates (other SADIE II subjects, HUTUBS, CIPIC); let users load their own SOFA file. Add a quick in-app "which sounds best?" HRTF A/B picker — dataset choice affects perceived quality more than engine choice.
+- **Fallback:** Windows Sonic (`ISpatialAudioClient`) stays as the no-library fallback path.
+- **Explicitly avoid:** Google Resonance Audio (archived, do not use) and community HeSuVi impulse responses captured from Dolby/DTS/THX (licensing risk).
+- **Architecture:** put the renderer behind a trait so OpenAL Soft or the Spatial Audio Framework could be swapped in later using the same SOFA datasets.
