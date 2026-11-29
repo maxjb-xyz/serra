@@ -1,0 +1,120 @@
+//! Serra desktop shell: window, tray, hotkeys, and IPC glue over the `serra-*` crates.
+//! Keep logic in the crates — this crate only adapts them to Tauri (see docs/serra-overview.md).
+
+// On Linux only the platform-neutral glue is built (see Cargo.toml); outside tests nothing calls it.
+#![cfg_attr(target_os = "linux", allow(dead_code))]
+
+mod dto;
+mod engine;
+mod state;
+
+#[cfg(not(target_os = "linux"))]
+mod commands;
+#[cfg(not(target_os = "linux"))]
+mod tray;
+
+#[cfg(not(target_os = "linux"))]
+pub use app::run;
+
+#[cfg(not(target_os = "linux"))]
+mod app {
+    use crate::commands::{self, MeterStreams};
+    use crate::engine::AudioEngine;
+    use crate::state::AudioShell;
+    use crate::tray;
+    use serra_audio::{DeviceChange, DeviceChangeCallback};
+    use std::sync::{mpsc, Arc, Mutex};
+    use std::time::Duration;
+    use tauri::{AppHandle, Emitter, Manager, WindowEvent};
+
+    /// Real WASAPI on Windows; serra-audio's mock elsewhere (same split serra-audio uses).
+    #[cfg(windows)]
+    fn make_backend() -> anyhow::Result<serra_audio::WasapiBackend> {
+        serra_audio::WasapiBackend::new()
+    }
+    #[cfg(not(windows))]
+    fn make_backend() -> anyhow::Result<serra_audio::MockBackend> {
+        Ok(serra_audio::MockBackend::default())
+    }
+
+    pub fn run() {
+        tauri::Builder::default()
+            .manage(MeterStreams::default())
+            .setup(|app| {
+                let handle = app.handle().clone();
+                let (change_tx, change_rx) = mpsc::channel::<DeviceChange>();
+                let on_change: DeviceChangeCallback = Arc::new(move |change| {
+                    // Called on a backend-owned (COM) thread: just hand off, never block here.
+                    let _ = change_tx.send(change);
+                });
+                let engine = AudioEngine::spawn(make_backend, on_change)?;
+                app.manage(Mutex::new(AudioShell::new(engine)));
+                spawn_device_watcher(handle.clone(), change_rx)?;
+                tray::init(&handle)?;
+                register_hotkeys(&handle);
+                Ok(())
+            })
+            .on_window_event(|window, event| {
+                // The UI labels its close button "Close to tray"; Alt+F4 behaves the same.
+                // Quitting is done from the tray menu.
+                if let WindowEvent::CloseRequested { api, .. } = event {
+                    if window.label() == tray::MAIN_WINDOW {
+                        api.prevent_close();
+                        let _ = window.hide();
+                    }
+                }
+            })
+            .invoke_handler(tauri::generate_handler![
+                commands::audio_get_mixer,
+                commands::audio_list_endpoints,
+                commands::audio_set_level,
+                commands::audio_toggle_mute,
+                commands::audio_set_endpoint,
+                commands::audio_set_eq_band,
+                commands::audio_set_eq_enabled,
+                commands::audio_reset_eq,
+                commands::audio_set_spatial,
+                commands::audio_set_mic_chain,
+                commands::audio_set_monitor,
+                commands::audio_apply_general_preset,
+                commands::presets_apply_game,
+                commands::audio_subscribe_meters,
+                commands::audio_unsubscribe_meters,
+            ])
+            .run(tauri::generate_context!())
+            .expect("error while running Serra");
+    }
+
+    /// Re-enumerates endpoints after device add/remove/default changes and emits
+    /// `endpoints-changed`. Bursts of notifications (Windows sends several per plug) are coalesced.
+    fn spawn_device_watcher(
+        app: AppHandle,
+        changes: mpsc::Receiver<DeviceChange>,
+    ) -> std::io::Result<()> {
+        std::thread::Builder::new()
+            .name("serra-device-watcher".into())
+            .spawn(move || {
+                while changes.recv().is_ok() {
+                    std::thread::sleep(Duration::from_millis(150));
+                    while changes.try_recv().is_ok() {}
+                    let shell = app.state::<commands::Shell>();
+                    let endpoints = match shell.lock() {
+                        Ok(mut shell) => shell.refresh_endpoints(),
+                        Err(_) => break,
+                    };
+                    match endpoints {
+                        Ok(endpoints) => {
+                            let _ = app.emit("endpoints-changed", endpoints);
+                        }
+                        Err(error) => eprintln!("serra: endpoint refresh failed: {error:#}"),
+                    }
+                }
+            })
+            .map(drop)
+    }
+
+    /// Placeholder. TODO(milestone-3): clip-save hotkey via serra-hotkeys
+    /// (tauri-plugin-global-shortcut); TODO(milestone-7): user-configurable bindings and conflict
+    /// detection. The UI already shows the intended binding (`BufferState.hotkey`).
+    fn register_hotkeys(_app: &AppHandle) {}
+}

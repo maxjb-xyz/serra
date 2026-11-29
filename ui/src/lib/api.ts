@@ -1,14 +1,17 @@
 /**
  * Serra API — the only module the UI uses to talk to the core.
  *
- * Today every call is served by the in-memory mock (./mock) with a small
- * artificial delay. When the Tauri shell lands, replace each body with
- * `invoke("<command>", { ... })` from "@tauri-apps/api/core" and `subscribe`
- * with `listen()` from "@tauri-apps/api/event". Signatures are already async
- * and serde-shaped so nothing else in the UI should need to change.
+ * Inside the Tauri shell, Sound (serra-audio) calls go over real IPC: `invoke()` to the
+ * `#[tauri::command]`s in src-tauri/src/commands.rs (names in the comments below), meters over a
+ * Tauri `Channel`, and audio events via `listen()`. Pillars whose crates aren't built yet
+ * (detect, clips, devices, scenes, settings) are still served by the in-memory mock (./mock),
+ * each marked with the milestone that wires it.
  *
- * Command names in comments are the intended `#[tauri::command]` names.
+ * Outside the shell (plain browser, `npm run dev`) everything falls back to the mock, so UI work
+ * doesn't need the Rust side running.
  */
+import { Channel as IpcChannel, invoke, isTauri, type InvokeArgs } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import * as mock from "./mock";
 import type {
   ActiveGamePreset,
@@ -40,7 +43,10 @@ import type {
 
 export type * from "./types";
 
-/** Simulated IPC latency so the UI is honest about async boundaries. */
+/** True inside the Tauri webview; false in a plain browser. */
+const inShell = isTauri();
+
+/** Simulated IPC latency for mock-served calls, so the UI is honest about async boundaries. */
 const LATENCY_MS = 40;
 function call<T>(fn: () => T, latency = LATENCY_MS): Promise<T> {
   return new Promise((resolve, reject) =>
@@ -54,57 +60,94 @@ function call<T>(fn: () => T, latency = LATENCY_MS): Promise<T> {
   );
 }
 
+/** A serra-audio call: real IPC in the shell, the mock in a plain browser. */
+function audio<T>(command: string, args: InvokeArgs | undefined, fallback: () => T, latency?: number): Promise<T> {
+  return inShell ? invoke<T>(command, args) : call(fallback, latency);
+}
+
 // ───────────────────────────── Sound (serra-audio) ─────────────────────────────
 
 /** `audio_get_mixer` */
-export const getMixerState = (): Promise<MixerState> => call(mock.getMixerState);
+export const getMixerState = (): Promise<MixerState> => audio("audio_get_mixer", undefined, mock.getMixerState);
 /** `audio_list_endpoints` */
-export const getAudioEndpoints = (): Promise<AudioEndpoint[]> => call(mock.getEndpoints);
+export const getAudioEndpoints = (): Promise<AudioEndpoint[]> =>
+  audio("audio_list_endpoints", undefined, mock.getEndpoints);
 /** `audio_set_level` — level is a fader position 0..=1. */
 export const setChannelLevel = (channel: Channel, level: number): Promise<ChannelState> =>
-  call(() => mock.setChannelLevel(channel, level), 8);
+  audio("audio_set_level", { channel, level }, () => mock.setChannelLevel(channel, level), 8);
 /** `audio_toggle_mute` */
-export const toggleMute = (channel: Channel): Promise<ChannelState> => call(() => mock.toggleMute(channel), 8);
+export const toggleMute = (channel: Channel): Promise<ChannelState> =>
+  audio("audio_toggle_mute", { channel }, () => mock.toggleMute(channel), 8);
 /** `audio_set_endpoint` */
 export const setChannelEndpoint = (channel: Channel, endpoint: string): Promise<ChannelState> =>
-  call(() => mock.setChannelEndpoint(channel, endpoint));
+  audio("audio_set_endpoint", { channel, endpoint }, () => mock.setChannelEndpoint(channel, endpoint));
 /** `audio_set_eq_band` */
 export const setEqBand = (channel: Channel, band: number, db: number): Promise<ChannelState> =>
-  call(() => mock.setEqBand(channel, band, db), 8);
+  audio("audio_set_eq_band", { channel, band, db }, () => mock.setEqBand(channel, band, db), 8);
 /** `audio_set_eq_enabled` */
 export const setEqEnabled = (channel: Channel, enabled: boolean): Promise<ChannelState> =>
-  call(() => mock.setEqEnabled(channel, enabled));
+  audio("audio_set_eq_enabled", { channel, enabled }, () => mock.setEqEnabled(channel, enabled));
 /** `audio_reset_eq` */
-export const resetEq = (channel: Channel): Promise<ChannelState> => call(() => mock.resetEq(channel));
+export const resetEq = (channel: Channel): Promise<ChannelState> =>
+  audio("audio_reset_eq", { channel }, () => mock.resetEq(channel));
 /** `audio_set_spatial` */
-export const setSpatial = (mode: SpatialMode): Promise<MixerState> => call(() => mock.setSpatial(mode));
+export const setSpatial = (mode: SpatialMode): Promise<MixerState> =>
+  audio("audio_set_spatial", { mode }, () => mock.setSpatial(mode));
 /** `audio_set_mic_chain` */
-export const setMicChain = (patch: Partial<MicChain>): Promise<MicChain> => call(() => mock.setMicChain(patch), 8);
+export const setMicChain = (patch: Partial<MicChain>): Promise<MicChain> =>
+  audio("audio_set_mic_chain", { patch }, () => mock.setMicChain(patch), 8);
 /** `audio_set_monitor` */
-export const setMonitor = (patch: Partial<MonitorMix>): Promise<MonitorMix> => call(() => mock.setMonitor(patch), 8);
-/** `audio_apply_general_preset` */
+export const setMonitor = (patch: Partial<MonitorMix>): Promise<MonitorMix> =>
+  audio("audio_set_monitor", { patch }, () => mock.setMonitor(patch), 8);
+/**
+ * `audio_apply_general_preset` — in the shell this applies serra-audio's factory EQ preset to the
+ * Game channel (EQ only; levels and spatial are untouched, unlike the browser mock).
+ */
 export const applyGeneralPreset = (preset: GeneralPreset): Promise<MixerState> =>
-  call(() => mock.applyGeneralPreset(preset));
-/** `presets_list_game` */
+  audio("audio_apply_general_preset", { preset }, () => mock.applyGeneralPreset(preset));
+/** `presets_list_game` — TODO(milestone-2): wire to the serra-detect / preset catalog. Mock for now. */
 export const getGamePresets = (): Promise<GamePreset[]> => call(mock.getGamePresets);
-/** `presets_apply_game` */
-export const applyGamePreset = (id: GamePresetId): Promise<MixerState> => call(() => mock.applyGamePreset(id));
+/**
+ * `presets_apply_game` — applied for real by serra-audio (`Mixer::apply_per_game_preset`).
+ * TODO(milestone-2): send only the id once the catalog moves to Rust; until then the preset is
+ * looked up in the mock catalog and sent whole.
+ */
+export const applyGamePreset = (id: GamePresetId): Promise<MixerState> => {
+  if (!inShell) return call(() => mock.applyGamePreset(id));
+  const preset = mock.getGamePresets().find((p) => p.id === id);
+  return preset ? invoke("presets_apply_game", { preset }) : Promise.reject(new Error(`unknown preset ${id}`));
+};
 
 /**
- * Live meter stream. Real impl: a Tauri `Channel<MeterFrame[]>` fed at ~60 Hz.
+ * Live meter stream: `audio_subscribe_meters` feeds a Tauri `Channel<MeterFrame[]>` at ~60 Hz.
  * Consumers must write frames into a ref/buffer — never React state.
  */
 export function subscribeMeters(onFrames: (frames: MeterFrame[]) => void): () => void {
-  let raf = 0;
-  const tick = (t: number) => {
-    onFrames(mock.nextMeterFrames(t));
+  if (!inShell) {
+    let raf = 0;
+    const tick = (t: number) => {
+      onFrames(mock.nextMeterFrames(t));
+      raf = requestAnimationFrame(tick);
+    };
     raf = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf);
+  }
+  const channel = new IpcChannel<MeterFrame[]>();
+  let closed = false;
+  channel.onmessage = (frames) => {
+    if (!closed) onFrames(frames);
   };
-  raf = requestAnimationFrame(tick);
-  return () => cancelAnimationFrame(raf);
+  const id = invoke<number>("audio_subscribe_meters", { onFrames: channel });
+  id.catch(console.error);
+  return () => {
+    if (closed) return;
+    closed = true;
+    id.then((streamId) => invoke("audio_unsubscribe_meters", { id: streamId })).catch(() => {});
+  };
 }
 
 // ───────────────────────────── Detect (serra-detect) ─────────────────────────────
+// TODO(milestone-2): wire to serra-detect. Mock until then.
 
 /** `detect_active_game` — the detected game and its per-game preset, if any. */
 export const getActiveGamePreset = (): Promise<ActiveGamePreset | null> => call(mock.getActiveGamePreset);
@@ -114,6 +157,7 @@ export const dismissGamePreset = (): Promise<ActiveGamePreset | null> => call(mo
 export const getGameCatalog = (): Promise<DetectedGame[]> => call(mock.getCatalog);
 
 // ───────────────────────────── Clips (serra-capture) ─────────────────────────────
+// TODO(milestone-3): wire to serra-capture. Mock until then.
 
 /** `capture_list_clips` */
 export const getClipLibrary = (): Promise<Clip[]> => call(mock.getClipLibrary);
@@ -134,6 +178,7 @@ export const getBufferState = (): Promise<BufferState> => call(mock.getBufferSta
 export const setBuffer = (patch: Partial<BufferState>): Promise<BufferState> => call(() => mock.setBuffer(patch));
 
 // ───────────────────────────── Devices (serra-devices) ─────────────────────────────
+// TODO(milestone-4): wire to serra-devices. Mock until then.
 
 /** `devices_list` */
 export const getDevices = (): Promise<Device[]> => call(mock.getDevices);
@@ -142,6 +187,7 @@ export const updateDevice = (id: DeviceId, patch: Partial<Device>): Promise<Devi
   call(() => mock.updateDevice(id, patch));
 
 // ───────────────────────────── Scenes (serra-scenes, optional) ─────────────────────────────
+// TODO(milestone-5): wire to serra-scenes. Mock until then (scene applies only touch the mock mixer).
 
 /** `scenes_get` */
 export const getSceneState = (): Promise<SceneState> => call(mock.getSceneState);
@@ -158,6 +204,7 @@ export const createScene = (name: string): Promise<SceneState> => call(() => moc
 export const deleteScene = (id: SceneId): Promise<SceneState> => call(() => mock.deleteScene(id));
 
 // ───────────────────────────── Settings (shell) ─────────────────────────────
+// TODO(milestone-7): persist in src-tauri alongside in-game behavior. Mock until then.
 
 /** `settings_get` */
 export const getSettings = (): Promise<Settings> => call(mock.getSettings);
@@ -166,7 +213,18 @@ export const setSettings = (patch: Partial<Settings>): Promise<Settings> => call
 
 // ───────────────────────────── Events ─────────────────────────────
 
-/** Backend → UI events. Real impl: `listen(event, e => handler(e.payload))`. */
+/** Events the Rust shell emits today (serra-audio). The rest still come from the mock. */
+const SHELL_EVENTS: ReadonlySet<EventName> = new Set<EventName>(["mixer-changed", "endpoints-changed"]);
+
+/** Backend → UI events: `listen()` for shell-emitted events, the mock bus for the rest. */
 export function subscribe<E extends EventName>(event: E, handler: (payload: EventMap[E]) => void): () => void {
-  return mock.on(event, handler);
+  if (!inShell || !SHELL_EVENTS.has(event)) return mock.on(event, handler);
+  let closed = false;
+  const unlisten = listen<EventMap[E]>(event, (e) => handler(e.payload));
+  unlisten.catch(console.error);
+  return () => {
+    if (closed) return;
+    closed = true;
+    unlisten.then((off) => off()).catch(console.error);
+  };
 }

@@ -1,0 +1,30 @@
+[package]
+name = "serra"
+description = "Serra desktop shell (Tauri 2): window, tray, hotkeys, and IPC glue over the serra-* crates"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[lib]
+# `_lib` suffix avoids the bin/lib name collision Cargo hits on Windows (Tauri 2 template convention).
+name = "serra_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+serra-audio = { path = "../crates/serra-audio" }
+serde.workspace = true
+anyhow.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true
+
+# The webview shell itself. Linux is out of scope for v1 ("Linux later") and Tauri on Linux needs
+# system WebKitGTK/GTK dev packages that neither the dev sandbox nor CI's Linux check job installs,
+# so on Linux only the platform-neutral glue (DTO mapping, mixer state, audio worker) is compiled
+# and unit-tested. Drop this gate when Linux support lands.
+[target.'cfg(not(target_os = "linux"))'.dependencies]
+tauri = { version = "2", features = ["tray-icon"] }
