@@ -3,8 +3,8 @@
  *
  * Inside the Tauri shell, wired backend calls go over real IPC: `invoke()` to the
  * `#[tauri::command]`s in src-tauri/src/commands.rs (names in the comments below), meters over a
- * Tauri `Channel`, and backend events via `listen()`. Detect and settings remain served by the
- * in-memory mock (./mock), each marked with the milestone that wires it.
+ * Tauri `Channel`, and backend events via `listen()`. Settings remain served by the in-memory mock
+ * (./mock), marked with the milestone that wires it.
  *
  * Outside the shell (plain browser, `npm run dev`) everything falls back to the mock, so UI work
  * doesn't need the Rust side running.
@@ -146,14 +146,15 @@ export function subscribeMeters(onFrames: (frames: MeterFrame[]) => void): () =>
 }
 
 // ───────────────────────────── Detect (serra-detect) ─────────────────────────────
-// TODO(milestone-2): wire to serra-detect. Mock until then.
 
 /** `detect_active_game` — the detected game and its per-game preset, if any. */
-export const getActiveGamePreset = (): Promise<ActiveGamePreset | null> => call(mock.getActiveGamePreset);
+export const getActiveGamePreset = (): Promise<ActiveGamePreset | null> =>
+  backend("detect_active_game", undefined, mock.getActiveGamePreset);
 /** `detect_dismiss_preset` — keep the game, drop the chip/preset. */
-export const dismissGamePreset = (): Promise<ActiveGamePreset | null> => call(mock.dismissGamePreset);
+export const dismissGamePreset = (): Promise<ActiveGamePreset | null> =>
+  backend("detect_dismiss_preset", undefined, mock.dismissGamePreset);
 /** `detect_catalog` */
-export const getGameCatalog = (): Promise<DetectedGame[]> => call(mock.getCatalog);
+export const getGameCatalog = (): Promise<DetectedGame[]> => backend("detect_catalog", undefined, mock.getCatalog);
 
 // ───────────────────────────── Clips (serra-capture) ─────────────────────────────
 
@@ -230,6 +231,7 @@ const SHELL_EVENTS: ReadonlySet<EventName> = new Set<EventName>([
   "clip-saved",
   "buffer-changed",
   "devices-changed",
+  "game-preset-changed",
   "scene-changed",
 ]);
 
