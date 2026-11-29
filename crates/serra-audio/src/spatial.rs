@@ -177,7 +177,11 @@ pub type SpatialResult<T> = std::result::Result<T, SpatialError>;
 
 /// Fixed listener orientation is intentional: Serra currently has no head-tracking input. The
 /// incoming stereo channels represent fixed front-left/front-right virtual speakers.
-pub trait SpatialBackend: Send {
+// Not `: Send` — real COM-backed renderers (WindowsSonicRenderer) hold raw COM interface
+// pointers that are not `Send`, the same pattern `AudioBackend` already follows for WASAPI.
+// Nothing in this codebase moves a `SpatialBackend` across threads; it lives alongside the
+// `Mixer` it's attached to.
+pub trait SpatialBackend {
     fn render_block(&mut self, input: &[[f32; 2]], output: &mut [[f32; 2]]) -> SpatialResult<()>;
     fn set_hrtf(&mut self, dataset: &HrtfDataset) -> SpatialResult<()>;
 }
