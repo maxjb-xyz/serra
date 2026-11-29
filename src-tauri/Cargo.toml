@@ -17,6 +17,7 @@ tauri-build = { version = "2", features = [] }
 [dependencies]
 serra-audio = { path = "../crates/serra-audio" }
 serra-capture = { path = "../crates/serra-capture" }
+serra-devices = { path = "../crates/serra-devices" }
 serde.workspace = true
 anyhow.workspace = true
 

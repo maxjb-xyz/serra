@@ -2782,6 +2782,7 @@ dependencies = [
  "serde_json",
  "serra-audio",
  "serra-capture",
+ "serra-devices",
  "tauri",
  "tauri-build",
  "windows 0.58.0",

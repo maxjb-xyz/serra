@@ -5,6 +5,7 @@
 //! with their crates (milestones 2–5, 7); until then the UI serves those from its mock.
 
 use crate::capture_state::{BufferPatch, CaptureShell, ClipDto};
+use crate::devices_state::{DevicePatch, DevicesShell};
 use crate::dto::{
     meter_frames, AudioEndpoint, Channel, ChannelState, GamePreset, GeneralPreset, MeterFrame,
     MicChain, MicChainPatch, MixerState, MonitorMix, MonitorPatch, SpatialMode,
@@ -19,6 +20,7 @@ use tauri::{AppHandle, Emitter, State};
 
 pub type Shell = Mutex<AudioShell>;
 pub type CaptureState = Mutex<CaptureShell>;
+pub type DevicesState = Mutex<DevicesShell>;
 /// Errors cross IPC as plain strings; the UI's `report()` shows them.
 type CmdResult<T> = Result<T, String>;
 
@@ -36,6 +38,12 @@ fn lock_capture<'a>(shell: &'a State<'_, CaptureState>) -> CmdResult<MutexGuard<
     shell
         .lock()
         .map_err(|_| "capture state is poisoned (a previous command panicked)".to_owned())
+}
+
+fn lock_devices<'a>(shell: &'a State<'_, DevicesState>) -> CmdResult<MutexGuard<'a, DevicesShell>> {
+    shell
+        .lock()
+        .map_err(|_| "devices state is poisoned (a previous command panicked)".to_owned())
 }
 
 fn emit_event<T: serde::Serialize + Clone>(app: &AppHandle, name: &str, payload: &T) {
@@ -301,4 +309,27 @@ pub fn capture_set_buffer(
     let state = lock_capture(&shell)?.set_buffer(patch).map_err(err)?;
     emit_event(&app, "buffer-changed", &state);
     Ok(state)
+}
+
+// ───────────────────────────── devices ─────────────────────────────
+
+#[tauri::command]
+pub fn devices_list(shell: State<'_, DevicesState>) -> CmdResult<Vec<serra_devices::Device>> {
+    lock_devices(&shell)?
+        .list()
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+pub fn devices_update(
+    app: AppHandle,
+    shell: State<'_, DevicesState>,
+    id: serra_devices::DeviceId,
+    patch: DevicePatch,
+) -> CmdResult<Vec<serra_devices::Device>> {
+    let devices = lock_devices(&shell)?
+        .update(id, patch)
+        .map_err(|error| error.to_string())?;
+    emit_event(&app, "devices-changed", &devices);
+    Ok(devices)
 }

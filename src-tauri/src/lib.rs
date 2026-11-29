@@ -5,6 +5,7 @@
 #![cfg_attr(target_os = "linux", allow(dead_code))]
 
 mod capture_state;
+mod devices_state;
 mod dto;
 mod engine;
 mod state;
@@ -21,6 +22,7 @@ pub use app::run;
 mod app {
     use crate::capture_state::CaptureShell;
     use crate::commands::{self, MeterStreams};
+    use crate::devices_state::DevicesShell;
     use crate::engine::AudioEngine;
     use crate::state::AudioShell;
     use crate::tray;
@@ -42,6 +44,15 @@ mod app {
     #[cfg(not(windows))]
     fn make_capture_backend() -> serra_capture::MockCaptureBackend {
         serra_capture::MockCaptureBackend::default()
+    }
+
+    #[cfg(windows)]
+    fn make_devices_backend() -> serra_devices::Result<serra_devices::WindowsHidBackend> {
+        serra_devices::WindowsHidBackend::new()
+    }
+    #[cfg(not(windows))]
+    fn make_devices_backend() -> serra_devices::Result<serra_devices::MockDeviceBackend> {
+        Ok(serra_devices::MockDeviceBackend::default())
     }
 
     /// WGC needs the user to choose the window/monitor it will capture. The capture crate owns
@@ -90,7 +101,14 @@ mod app {
                 app.manage(Mutex::new(CaptureShell::new(make_capture_backend())));
                 #[cfg(windows)]
                 app.manage(Mutex::new(CaptureShell::new(make_capture_backend(app)?)));
+                let (peripheral_tx, peripheral_rx) = mpsc::channel();
+                let mut devices = DevicesShell::new(make_devices_backend()?);
+                devices.subscribe(move |id| {
+                    let _ = peripheral_tx.send(id);
+                })?;
+                app.manage(Mutex::new(devices));
                 spawn_device_watcher(handle.clone(), change_rx)?;
+                spawn_devices_watcher(handle.clone(), peripheral_rx)?;
                 tray::init(&handle)?;
                 register_hotkeys(&handle);
                 Ok(())
@@ -129,6 +147,8 @@ mod app {
                 commands::capture_open_clip,
                 commands::capture_get_buffer,
                 commands::capture_set_buffer,
+                commands::devices_list,
+                commands::devices_update,
             ])
             .run(tauri::generate_context!())
             .expect("error while running Serra");
@@ -156,6 +176,33 @@ mod app {
                             let _ = app.emit("endpoints-changed", endpoints);
                         }
                         Err(error) => eprintln!("serra: endpoint refresh failed: {error:#}"),
+                    }
+                }
+            })
+            .map(drop)
+    }
+
+    /// Re-enumerates peripherals after the backend reports hotplug/battery/control changes.
+    fn spawn_devices_watcher(
+        app: AppHandle,
+        changes: mpsc::Receiver<serra_devices::DeviceId>,
+    ) -> std::io::Result<()> {
+        std::thread::Builder::new()
+            .name("serra-peripheral-watcher".into())
+            .spawn(move || {
+                while changes.recv().is_ok() {
+                    std::thread::sleep(Duration::from_millis(150));
+                    while changes.try_recv().is_ok() {}
+                    let shell = app.state::<commands::DevicesState>();
+                    let devices = match shell.lock() {
+                        Ok(mut shell) => shell.list(),
+                        Err(_) => break,
+                    };
+                    match devices {
+                        Ok(devices) => {
+                            let _ = app.emit("devices-changed", devices);
+                        }
+                        Err(error) => eprintln!("serra: peripheral refresh failed: {error}"),
                     }
                 }
             })
