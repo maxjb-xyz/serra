@@ -212,9 +212,9 @@ pub fn export_path(clip: &Clip, format: ExportFormat, dest: &Path) -> PathBuf {
     }
 }
 
-#[cfg(any(not(windows), test))]
+// Unconditional (not test-gated): downstream crates (the Tauri shell) need MockCaptureBackend
+// in their own tests too, and `cfg(test)` only activates for this crate's own test builds.
 mod mock;
-#[cfg(any(not(windows), test))]
 pub use mock::MockCaptureBackend;
 #[cfg(windows)]
 mod windows_backend;
