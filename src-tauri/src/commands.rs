@@ -1,8 +1,7 @@
 //! `#[tauri::command]` handlers — thin wrappers over [`AudioShell`]. Names match the comments in
 //! `ui/src/lib/api.ts`. Arguments arrive camelCase from JS and are mapped to snake_case by Tauri.
 //!
-//! Only Sound (serra-audio) is wired. Detect / clips / devices / scenes / settings commands land
-//! with their crates (milestones 2–5, 7); until then the UI serves those from its mock.
+//! Sound, clips, devices, and scenes are wired. Detect and settings remain mock-backed in the UI.
 
 use crate::capture_state::{BufferPatch, CaptureShell, ClipDto};
 use crate::devices_state::{DevicePatch, DevicesShell};

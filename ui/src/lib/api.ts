@@ -1,11 +1,10 @@
 /**
  * Serra API — the only module the UI uses to talk to the core.
  *
- * Inside the Tauri shell, Sound (serra-audio) calls go over real IPC: `invoke()` to the
+ * Inside the Tauri shell, wired backend calls go over real IPC: `invoke()` to the
  * `#[tauri::command]`s in src-tauri/src/commands.rs (names in the comments below), meters over a
- * Tauri `Channel`, and audio events via `listen()`. Pillars whose crates aren't built yet
- * (detect, clips, devices, scenes, settings) are still served by the in-memory mock (./mock),
- * each marked with the milestone that wires it.
+ * Tauri `Channel`, and backend events via `listen()`. Detect and settings remain served by the
+ * in-memory mock (./mock), each marked with the milestone that wires it.
  *
  * Outside the shell (plain browser, `npm run dev`) everything falls back to the mock, so UI work
  * doesn't need the Rust side running.
@@ -60,51 +59,51 @@ function call<T>(fn: () => T, latency = LATENCY_MS): Promise<T> {
   );
 }
 
-/** A serra-audio call: real IPC in the shell, the mock in a plain browser. */
-function audio<T>(command: string, args: InvokeArgs | undefined, fallback: () => T, latency?: number): Promise<T> {
+/** A wired backend call: real IPC in the shell, the mock in a plain browser. */
+function backend<T>(command: string, args: InvokeArgs | undefined, fallback: () => T, latency?: number): Promise<T> {
   return inShell ? invoke<T>(command, args) : call(fallback, latency);
 }
 
 // ───────────────────────────── Sound (serra-audio) ─────────────────────────────
 
 /** `audio_get_mixer` */
-export const getMixerState = (): Promise<MixerState> => audio("audio_get_mixer", undefined, mock.getMixerState);
+export const getMixerState = (): Promise<MixerState> => backend("audio_get_mixer", undefined, mock.getMixerState);
 /** `audio_list_endpoints` */
 export const getAudioEndpoints = (): Promise<AudioEndpoint[]> =>
-  audio("audio_list_endpoints", undefined, mock.getEndpoints);
+  backend("audio_list_endpoints", undefined, mock.getEndpoints);
 /** `audio_set_level` — level is a fader position 0..=1. */
 export const setChannelLevel = (channel: Channel, level: number): Promise<ChannelState> =>
-  audio("audio_set_level", { channel, level }, () => mock.setChannelLevel(channel, level), 8);
+  backend("audio_set_level", { channel, level }, () => mock.setChannelLevel(channel, level), 8);
 /** `audio_toggle_mute` */
 export const toggleMute = (channel: Channel): Promise<ChannelState> =>
-  audio("audio_toggle_mute", { channel }, () => mock.toggleMute(channel), 8);
+  backend("audio_toggle_mute", { channel }, () => mock.toggleMute(channel), 8);
 /** `audio_set_endpoint` */
 export const setChannelEndpoint = (channel: Channel, endpoint: string): Promise<ChannelState> =>
-  audio("audio_set_endpoint", { channel, endpoint }, () => mock.setChannelEndpoint(channel, endpoint));
+  backend("audio_set_endpoint", { channel, endpoint }, () => mock.setChannelEndpoint(channel, endpoint));
 /** `audio_set_eq_band` */
 export const setEqBand = (channel: Channel, band: number, db: number): Promise<ChannelState> =>
-  audio("audio_set_eq_band", { channel, band, db }, () => mock.setEqBand(channel, band, db), 8);
+  backend("audio_set_eq_band", { channel, band, db }, () => mock.setEqBand(channel, band, db), 8);
 /** `audio_set_eq_enabled` */
 export const setEqEnabled = (channel: Channel, enabled: boolean): Promise<ChannelState> =>
-  audio("audio_set_eq_enabled", { channel, enabled }, () => mock.setEqEnabled(channel, enabled));
+  backend("audio_set_eq_enabled", { channel, enabled }, () => mock.setEqEnabled(channel, enabled));
 /** `audio_reset_eq` */
 export const resetEq = (channel: Channel): Promise<ChannelState> =>
-  audio("audio_reset_eq", { channel }, () => mock.resetEq(channel));
+  backend("audio_reset_eq", { channel }, () => mock.resetEq(channel));
 /** `audio_set_spatial` */
 export const setSpatial = (mode: SpatialMode): Promise<MixerState> =>
-  audio("audio_set_spatial", { mode }, () => mock.setSpatial(mode));
+  backend("audio_set_spatial", { mode }, () => mock.setSpatial(mode));
 /** `audio_set_mic_chain` */
 export const setMicChain = (patch: Partial<MicChain>): Promise<MicChain> =>
-  audio("audio_set_mic_chain", { patch }, () => mock.setMicChain(patch), 8);
+  backend("audio_set_mic_chain", { patch }, () => mock.setMicChain(patch), 8);
 /** `audio_set_monitor` */
 export const setMonitor = (patch: Partial<MonitorMix>): Promise<MonitorMix> =>
-  audio("audio_set_monitor", { patch }, () => mock.setMonitor(patch), 8);
+  backend("audio_set_monitor", { patch }, () => mock.setMonitor(patch), 8);
 /**
  * `audio_apply_general_preset` — in the shell this applies serra-audio's factory EQ preset to the
  * Game channel (EQ only; levels and spatial are untouched, unlike the browser mock).
  */
 export const applyGeneralPreset = (preset: GeneralPreset): Promise<MixerState> =>
-  audio("audio_apply_general_preset", { preset }, () => mock.applyGeneralPreset(preset));
+  backend("audio_apply_general_preset", { preset }, () => mock.applyGeneralPreset(preset));
 /** `presets_list_game` — TODO(milestone-2): wire to the serra-detect / preset catalog. Mock for now. */
 export const getGamePresets = (): Promise<GamePreset[]> => call(mock.getGamePresets);
 /**
@@ -157,51 +156,62 @@ export const dismissGamePreset = (): Promise<ActiveGamePreset | null> => call(mo
 export const getGameCatalog = (): Promise<DetectedGame[]> => call(mock.getCatalog);
 
 // ───────────────────────────── Clips (serra-capture) ─────────────────────────────
-// TODO(milestone-3): wire to serra-capture. Mock until then.
 
 /** `capture_list_clips` */
-export const getClipLibrary = (): Promise<Clip[]> => call(mock.getClipLibrary);
+export const getClipLibrary = (): Promise<Clip[]> => backend("capture_list_clips", undefined, mock.getClipLibrary);
 /** `capture_save_clip` — flush the replay buffer to disk. */
-export const saveClip = (trigger: Clip["trigger"] = "Manual"): Promise<Clip> => call(() => mock.saveClip(trigger), 120);
+export const saveClip = (trigger: Clip["trigger"] = "Manual"): Promise<Clip> =>
+  backend("capture_save_clip", { trigger }, () => mock.saveClip(trigger), 120);
 /** `capture_delete_clip` */
-export const deleteClip = (id: ClipId): Promise<Clip[]> => call(() => mock.deleteClip(id));
+export const deleteClip = (id: ClipId): Promise<Clip[]> =>
+  backend("capture_delete_clip", { id }, () => mock.deleteClip(id));
 /** `capture_rename_clip` */
-export const renameClip = (id: ClipId, title: string): Promise<Clip[]> => call(() => mock.renameClip(id, title));
+export const renameClip = (id: ClipId, title: string): Promise<Clip[]> =>
+  backend("capture_rename_clip", { id, title }, () => mock.renameClip(id, title));
 /** `capture_export_clip` — returns the exported file path. */
 export const exportClip = (id: ClipId, format: ExportFormat): Promise<string> =>
-  call(() => `${mock.getClipLibrary().find((c) => c.id === id)?.path.replace(/\.mp4$/, "") ?? id}.${format.toLowerCase()}`, 400);
+  backend(
+    "capture_export_clip",
+    { id, format },
+    () => `${mock.getClipLibrary().find((c) => c.id === id)?.path.replace(/\.mp4$/, "") ?? id}.${format.toLowerCase()}`,
+    400,
+  );
 /** `capture_open_clip` — opens in the OS player / reveals in folder. No-op in mock. */
-export const openClip = (_id: ClipId, _reveal = false): Promise<void> => call(() => undefined);
+export const openClip = (id: ClipId, reveal = false): Promise<void> =>
+  backend("capture_open_clip", { id, reveal }, () => undefined);
 /** `capture_get_buffer` */
-export const getBufferState = (): Promise<BufferState> => call(mock.getBufferState);
+export const getBufferState = (): Promise<BufferState> => backend("capture_get_buffer", undefined, mock.getBufferState);
 /** `capture_set_buffer` */
-export const setBuffer = (patch: Partial<BufferState>): Promise<BufferState> => call(() => mock.setBuffer(patch));
+export const setBuffer = (patch: Partial<BufferState>): Promise<BufferState> =>
+  backend("capture_set_buffer", { patch }, () => mock.setBuffer(patch));
 
 // ───────────────────────────── Devices (serra-devices) ─────────────────────────────
-// TODO(milestone-4): wire to serra-devices. Mock until then.
 
 /** `devices_list` */
-export const getDevices = (): Promise<Device[]> => call(mock.getDevices);
+export const getDevices = (): Promise<Device[]> => backend("devices_list", undefined, mock.getDevices);
 /** `devices_update` — DPI, polling, lighting. */
 export const updateDevice = (id: DeviceId, patch: Partial<Device>): Promise<Device[]> =>
-  call(() => mock.updateDevice(id, patch));
+  backend("devices_update", { id, patch }, () => mock.updateDevice(id, patch));
 
 // ───────────────────────────── Scenes (serra-scenes, optional) ─────────────────────────────
-// TODO(milestone-5): wire to serra-scenes. Mock until then (scene applies only touch the mock mixer).
 
 /** `scenes_get` */
-export const getSceneState = (): Promise<SceneState> => call(mock.getSceneState);
+export const getSceneState = (): Promise<SceneState> => backend("scenes_get", undefined, mock.getSceneState);
 /** `scenes_toggle` — enable/disable the scenes layer as a whole. */
-export const toggleScene = (enabled?: boolean): Promise<SceneState> => call(() => mock.toggleScene(enabled));
+export const toggleScene = (enabled?: boolean): Promise<SceneState> =>
+  backend("scenes_toggle", { enabled }, () => mock.toggleScene(enabled));
 /** `scenes_set_active` */
-export const setActiveScene = (id: SceneId | null): Promise<SceneState> => call(() => mock.setActiveScene(id));
+export const setActiveScene = (id: SceneId | null): Promise<SceneState> =>
+  backend("scenes_set_active", { id }, () => mock.setActiveScene(id));
 /** `scenes_update` */
 export const updateScene = (id: SceneId, patch: Partial<Scene>): Promise<SceneState> =>
-  call(() => mock.updateScene(id, patch));
+  backend("scenes_update", { id, patch }, () => mock.updateScene(id, patch));
 /** `scenes_create` */
-export const createScene = (name: string): Promise<SceneState> => call(() => mock.createScene(name));
+export const createScene = (name: string): Promise<SceneState> =>
+  backend("scenes_create", { name }, () => mock.createScene(name));
 /** `scenes_delete` */
-export const deleteScene = (id: SceneId): Promise<SceneState> => call(() => mock.deleteScene(id));
+export const deleteScene = (id: SceneId): Promise<SceneState> =>
+  backend("scenes_delete", { id }, () => mock.deleteScene(id));
 
 // ───────────────────────────── Settings (shell) ─────────────────────────────
 // TODO(milestone-7): persist in src-tauri alongside in-game behavior. Mock until then.
@@ -213,8 +223,15 @@ export const setSettings = (patch: Partial<Settings>): Promise<Settings> => call
 
 // ───────────────────────────── Events ─────────────────────────────
 
-/** Events the Rust shell emits today (serra-audio). The rest still come from the mock. */
-const SHELL_EVENTS: ReadonlySet<EventName> = new Set<EventName>(["mixer-changed", "endpoints-changed"]);
+/** Events the Rust shell emits today. The rest still come from the mock. */
+const SHELL_EVENTS: ReadonlySet<EventName> = new Set<EventName>([
+  "mixer-changed",
+  "endpoints-changed",
+  "clip-saved",
+  "buffer-changed",
+  "devices-changed",
+  "scene-changed",
+]);
 
 /** Backend → UI events: `listen()` for shell-emitted events, the mock bus for the rest. */
 export function subscribe<E extends EventName>(event: E, handler: (payload: EventMap[E]) => void): () => void {
