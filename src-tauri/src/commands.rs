@@ -1,7 +1,7 @@
 //! `#[tauri::command]` handlers — thin wrappers over [`AudioShell`]. Names match the comments in
 //! `ui/src/lib/api.ts`. Arguments arrive camelCase from JS and are mapped to snake_case by Tauri.
 //!
-//! Sound, detect, clips, devices, and scenes are wired. Settings remain mock-backed in the UI.
+//! Sound, detect, clips, devices, scenes, settings, and hotkeys are wired to their shell owners.
 
 use crate::capture_state::{BufferPatch, CaptureShell, ClipDto};
 use crate::detect_state::{ActiveGamePreset, DetectShell, DetectedGameDto};
