@@ -13,7 +13,7 @@ Most PC gamers run 3-5 vendor utilities simultaneously just to mix audio, save a
 ## Pillars
 
 - **Sound** — 5-channel mixer (Game/Chat/Media/Mic/Aux), per-channel EQ, mic chain (gain/gate/noise suppression/limiter), spatial audio (Windows Sonic + open HRTF), per-game audio presets (Sonar-style), live meters.
-- **Clips** — rolling replay buffer, global hotkey, fast trimmer, local library, mp4/webm export. GPU encode (NVENC/AMF/QSV) with software fallback.
+- **Clips** — rolling replay buffer, global hotkey, local library, real uncompressed AVI software fallback. GPU encoding (NVENC/AMF/QSV) and MP4/WebM transcoding are planned, not falsely claimed as complete.
 - **Devices** — mice/keyboards/headsets: DPI, polling, lighting (OpenRGB), macros/keybinds, battery status where reported.
 - **Game Scenes** *(opt-in)* — named bundles that can override any subset of the three pillars, auto-applied on game detection or switched by hand.
 
@@ -25,6 +25,8 @@ Prerequisites:
 - [Rust](https://rustup.rs/) (stable)
 - [Node.js](https://nodejs.org/) 20+ and npm
 - LLVM/Clang with `libclang` available (required by `audionimbus-sys` bindgen)
+- Visual Studio Build Tools with the MSVC toolchain and Windows 10/11 SDK
+- WebView2 Runtime (included with supported Windows versions)
 - Windows 10 2004+ or Windows 11 for full functionality
 
 ```sh
