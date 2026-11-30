@@ -21,7 +21,9 @@ function GlobalKeys() {
       if (event.altKey && event.key === "F10") {
         event.preventDefault();
         if (store.buffer.armed) store.saveClip("Hotkey");
-      } else if (event.key === "`" && !typing) store.setDevPanel(!store.ui.devPanel);
+      } else if (import.meta.env.DEV && event.key === "`" && !typing) {
+        store.setDevPanel(!store.ui.devPanel);
+      }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
@@ -44,7 +46,7 @@ function AppRoutes() {
         <Route path="*" element={<Dashboard />} />
       </Route>
     </Routes>
-    <DevPanel />
+    {import.meta.env.DEV ? <DevPanel /> : null}
     <FirstRun />
   </>;
 }

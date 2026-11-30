@@ -1,0 +1,21 @@
+{
+  "game_id": "call-of-duty",
+  "channel_eq": {
+    "game": {
+      "name": "Call of Duty Footsteps",
+      "bands": [
+        { "freq_hz": 90.0, "gain_db": -3.0, "q": 0.8 },
+        { "freq_hz": 2600.0, "gain_db": 3.0, "q": 1.1 },
+        { "freq_hz": 5200.0, "gain_db": 2.0, "q": 1.0 }
+      ]
+    },
+    "chat": {
+      "name": "Call of Duty Comms",
+      "bands": [
+        { "freq_hz": 160.0, "gain_db": -2.0, "q": 0.8 },
+        { "freq_hz": 2000.0, "gain_db": 2.0, "q": 1.0 }
+      ]
+    }
+  },
+  "spatial_enabled": false
+}

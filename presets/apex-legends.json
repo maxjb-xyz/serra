@@ -1,0 +1,21 @@
+{
+  "game_id": "apex-legends",
+  "channel_eq": {
+    "game": {
+      "name": "Apex Footsteps",
+      "bands": [
+        { "freq_hz": 110.0, "gain_db": -2.5, "q": 0.8 },
+        { "freq_hz": 2400.0, "gain_db": 3.0, "q": 1.0 },
+        { "freq_hz": 5000.0, "gain_db": 2.0, "q": 1.0 }
+      ]
+    },
+    "chat": {
+      "name": "Apex Squad Comms",
+      "bands": [
+        { "freq_hz": 170.0, "gain_db": -1.5, "q": 0.8 },
+        { "freq_hz": 2100.0, "gain_db": 2.0, "q": 1.0 }
+      ]
+    }
+  },
+  "spatial_enabled": true
+}

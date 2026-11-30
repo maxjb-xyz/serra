@@ -141,6 +141,17 @@ pub fn match_window_title_to_catalog(title: &str, catalog: &GameCatalog) -> Opti
     })
 }
 
+/// Resolves the signals available to the live process watcher in priority order. An executable
+/// match is authoritative; a visible top-level window title is only a fallback.
+pub fn match_process_observation(
+    exe_name: &str,
+    window_title: Option<&str>,
+    catalog: &GameCatalog,
+) -> Option<GameId> {
+    match_process_to_catalog(exe_name, catalog)
+        .or_else(|| window_title.and_then(|title| match_window_title_to_catalog(title, catalog)))
+}
+
 pub fn resolve_foreground_among(
     candidates: &[DetectedGame],
     foreground_pid: Option<u32>,
@@ -165,12 +176,15 @@ mod platform {
     use std::sync::Arc;
     use std::thread;
     use std::time::Duration;
-    use windows::Win32::Foundation::{CloseHandle, HANDLE};
+    use windows::Win32::Foundation::{CloseHandle, BOOL, HANDLE, HWND, LPARAM};
     use windows::Win32::System::Diagnostics::ToolHelp::{
         CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W,
         TH32CS_SNAPPROCESS,
     };
-    use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId};
+    use windows::Win32::UI::WindowsAndMessaging::{
+        EnumWindows, GetForegroundWindow, GetWindowTextLengthW, GetWindowTextW,
+        GetWindowThreadProcessId, IsWindowVisible,
+    };
 
     const POLL_INTERVAL: Duration = Duration::from_secs(1);
 
@@ -265,8 +279,43 @@ mod platform {
         }
     }
 
+    unsafe extern "system" fn collect_window_title(window: HWND, context: LPARAM) -> BOOL {
+        if !unsafe { IsWindowVisible(window) }.as_bool() {
+            return true.into();
+        }
+        let length = unsafe { GetWindowTextLengthW(window) };
+        if length <= 0 {
+            return true.into();
+        }
+        let mut pid = 0;
+        unsafe { GetWindowThreadProcessId(window, Some(&mut pid)) };
+        if pid == 0 {
+            return true.into();
+        }
+        let mut title = vec![0_u16; length as usize + 1];
+        let copied = unsafe { GetWindowTextW(window, &mut title) };
+        if copied > 0 {
+            let titles = unsafe { &mut *(context.0 as *mut HashMap<u32, String>) };
+            titles
+                .entry(pid)
+                .or_insert_with(|| String::from_utf16_lossy(&title[..copied as usize]));
+        }
+        true.into()
+    }
+
+    fn visible_window_titles() -> Result<HashMap<u32, String>> {
+        let mut titles = HashMap::new();
+        let context = LPARAM((&mut titles as *mut HashMap<u32, String>) as isize);
+        unsafe { EnumWindows(Some(collect_window_title), context)? };
+        Ok(titles)
+    }
+
     fn enumerate_processes(catalog: &GameCatalog) -> Result<Vec<DetectedGame>> {
+        // Steam AppID is intentionally not consulted here. Windows has no supported API that
+        // maps an arbitrary running process to a Steam AppID, child-process environments cannot
+        // be read through Win32, and marker/manifest files do not reliably establish ownership.
         let snapshot = Snapshot(unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0)? });
+        let window_titles = visible_window_titles()?;
         let mut process = PROCESSENTRY32W {
             dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32,
             ..Default::default()
@@ -282,11 +331,14 @@ mod platform {
                 .position(|character| *character == 0)
                 .unwrap_or(process.szExeFile.len());
             let exe_name = String::from_utf16_lossy(&process.szExeFile[..length]);
-            if let Some(game_id) = match_process_to_catalog(&exe_name, catalog) {
+            let window_title = window_titles.get(&process.th32ProcessID);
+            if let Some(game_id) =
+                match_process_observation(&exe_name, window_title.map(String::as_str), catalog)
+            {
                 games.push(DetectedGame {
                     game_id,
                     pid: process.th32ProcessID,
-                    window_title: None,
+                    window_title: window_title.cloned(),
                 });
             }
             if unsafe { Process32NextW(snapshot.0, &mut process) }.is_err() {
@@ -442,6 +494,23 @@ mod tests {
     }
 
     #[test]
+    fn live_observation_prefers_executable_then_falls_back_to_window_title() {
+        let catalog = starter_catalog();
+        assert_eq!(
+            match_process_observation("cs2.exe", Some("Fortnite"), &catalog),
+            Some(GameId::new("cs2"))
+        );
+        assert_eq!(
+            match_process_observation("unknown-launcher.exe", Some("Apex Legends"), &catalog),
+            Some(GameId::new("apex-legends"))
+        );
+        assert_eq!(
+            match_process_observation("unknown.exe", Some("Untitled - Notepad"), &catalog),
+            None
+        );
+    }
+
+    #[test]
     fn foreground_process_wins_among_multiple_games() {
         let games = vec![detected("cs2", 10), detected("valorant", 20)];
         assert_eq!(
@@ -458,9 +527,9 @@ mod tests {
     #[test]
     fn finds_existing_factory_preset_files() {
         let presets = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../presets");
-        for id in ["valorant", "cs2"] {
-            let path = preset_path_for_game(&GameId::new(id), &presets);
-            assert!(path.is_some(), "missing {id} preset");
+        for entry in starter_catalog() {
+            let path = preset_path_for_game(&entry.game_id, &presets);
+            assert!(path.is_some(), "missing {} preset", entry.game_id.0);
         }
         assert_eq!(
             preset_path_for_game(&GameId::new("unknown"), &presets),

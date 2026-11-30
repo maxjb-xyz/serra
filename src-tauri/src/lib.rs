@@ -77,31 +77,12 @@ mod app {
         serra_detect::MockProcessWatcher::default()
     }
 
-    /// WGC needs the user to choose the window/monitor it will capture. The capture crate owns
-    /// frame delivery; the shell only supplies the picker result and user-facing paths.
+    /// Construct capture state without prompting. Source selection is deferred until the user
+    /// arms the buffer so a canceled picker can never abort application startup.
     #[cfg(windows)]
     fn make_capture_backend(app: &tauri::App) -> anyhow::Result<serra_capture::WgcCaptureBackend> {
-        use anyhow::{anyhow, Context};
-        use windows::core::Interface;
-        use windows::Graphics::Capture::GraphicsCapturePicker;
-        use windows::Win32::Foundation::HWND;
-        use windows::Win32::UI::Shell::IInitializeWithWindow;
-
-        let window = app
-            .get_webview_window(tray::MAIN_WINDOW)
-            .context("main window is unavailable for the capture picker")?;
-        let native = window.hwnd()?;
-        let picker = GraphicsCapturePicker::new()?;
-        let initialize: IInitializeWithWindow = picker.cast()?;
-        // The picker is a WinRT object hosted by a Win32 Tauri window.
-        unsafe { initialize.Initialize(HWND(native.0))? };
-        let item = picker
-            .PickSingleItemAsync()?
-            .get()
-            .map_err(|error| anyhow!("no capture target was selected: {error}"))?;
         let save_path = app.path().video_dir()?.join("Serra");
-        Ok(serra_capture::WgcCaptureBackend::new(
-            item,
+        Ok(serra_capture::WgcCaptureBackend::new_unconfigured(
             save_path,
             "Ctrl+Shift+F10".to_owned(),
         ))
