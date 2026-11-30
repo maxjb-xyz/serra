@@ -26,10 +26,10 @@ export function Sound() {
         const state = store.channel(channel);
         const mic = id === "mic";
         const endpoints = store.endpoints.filter((endpoint) => endpoint.flow === (mic ? "Capture" : "Render") && endpoint.present);
-        return <ChannelLane key={id} id={id} channel={channel} volume={Math.round(state.level * 100)} muted={state.muted} device={state.endpoint} devices={endpoints} expanded={open === id} preset={applied} presets={[...PRESETS]} gains={state.eq.bandsDb} effects={effectsFor(id, store)}
+        return <ChannelLane key={id} id={id} channel={channel} volume={Math.round(state.level * 100)} muted={state.muted} device={state.endpoint} devices={endpoints} expanded={open === id} preset={applied} presets={id === "game" ? [...PRESETS] : []} gains={state.eq.bandsDb} effects={effectsFor(id, store)}
           onVolume={(value) => store.setLevel(channel, value / 100)} onMute={() => store.toggleMute(channel)} onToggleExpanded={() => setOpen(open === id ? null : id)} onDevice={(endpoint) => store.setEndpoint(channel, endpoint)}
           onPreset={(preset) => { if (preset !== "Flat") store.applyGeneralPreset(preset as GeneralPreset); else { store.resetEq(channel); store.setSpatial("Off"); } }}
-          onEffect={(effect, patch) => applyEffect(id, effect, patch, store)} onEqBand={(band, gain) => store.setEqBand(channel, band, gain)} onResetEq={() => store.resetEq(channel)} onSavePreset={() => {}} />;
+          onEffect={(effect, patch) => applyEffect(id, effect, patch, store)} onEqBand={(band, gain) => store.setEqBand(channel, band, gain)} onResetEq={() => store.resetEq(channel)} />;
       })}
     </section>
   </>;
@@ -38,18 +38,13 @@ export function Sound() {
 type SoundStore = ReturnType<typeof useStore>;
 function effectsFor(id: ChannelId, store: SoundStore): Effect[] {
   if (id === "mic") return [
-    { id: "nc", name: "Noise cancellation", sub: "AI removes background noise", on: store.mixer.mic.noiseSuppression !== "Off", amount: 60 },
+    { id: "nc", name: "Noise suppression", sub: "Reduces steady background noise", on: store.mixer.mic.noiseSuppression !== "Off" },
     { id: "gate", name: "Noise gate", sub: "Silences below a threshold", on: store.mixer.mic.gateEnabled, amount: Math.round((store.mixer.mic.gateThresholdDb + 80) / 0.8) },
-    { id: "comp", name: "Compressor", sub: "Evens out your voice", on: store.mixer.mic.limiterEnabled, amount: Math.round((store.mixer.mic.limiterCeilingDb + 12) / 0.12) },
-    { id: "impact", name: "Impact reduction", sub: "Softens keyboard and desk hits", on: false, disabled: true },
+    { id: "comp", name: "Limiter", sub: "Prevents output clipping", on: store.mixer.mic.limiterEnabled, amount: Math.round((store.mixer.mic.limiterCeilingDb + 12) / 0.12) },
   ];
-  const state = store.channel(CHANNEL_BY_ID[id]);
-  return [
-    { id: "surround", name: "Virtual surround", sub: "7.1 over headphones", on: store.mixer.spatial !== "Off" },
-    { id: "bass", name: "Bass boost", sub: "Low-shelf lift", on: state.eq.enabled, amount: 60 },
-    { id: "smart", name: "Smart volume", sub: "Keeps loud and quiet even", on: false, amount: 60, disabled: true },
-    { id: "clarity", name: "Clarity", sub: "Brings detail forward", on: false, amount: 60, disabled: true },
-  ];
+  return id === "game"
+    ? [{ id: "surround", name: "Virtual surround", sub: "7.1 over headphones", on: store.mixer.spatial !== "Off" }]
+    : [];
 }
 
 function applyEffect(id: ChannelId, effect: string, patch: Partial<Effect>, store: SoundStore) {
@@ -59,7 +54,5 @@ function applyEffect(id: ChannelId, effect: string, patch: Partial<Effect>, stor
     if (effect === "comp") store.setMic({ ...(patch.on !== undefined ? { limiterEnabled: patch.on } : {}), ...(patch.amount !== undefined ? { limiterCeilingDb: -12 + patch.amount * 0.12 } : {}) });
     return;
   }
-  const channel = CHANNEL_BY_ID[id];
   if (effect === "surround" && patch.on !== undefined) store.setSpatial(patch.on ? "OpenHrtf" : "Off");
-  if (effect === "bass" && patch.on !== undefined) store.setEqEnabled(channel, patch.on);
 }

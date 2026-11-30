@@ -18,6 +18,12 @@ pub struct Settings {
     pub launch_on_startup: bool,
 }
 
+impl Settings {
+    pub fn should_auto_apply_game_preset(&self, preset_available: bool) -> bool {
+        self.auto_apply_game_presets && preset_available
+    }
+}
+
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub enum Motion {
     System,
@@ -169,5 +175,14 @@ mod tests {
         assert_eq!(loaded.get().motion, Motion::Reduced);
         assert!(loaded.get().launch_on_startup);
         fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn disabled_setting_prevents_game_preset_auto_apply() {
+        assert!(!Settings {
+            auto_apply_game_presets: false,
+            ..Settings::default()
+        }
+        .should_auto_apply_game_preset(true));
     }
 }

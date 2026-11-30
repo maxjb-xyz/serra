@@ -1,5 +1,5 @@
 /**
- * In-memory mock backend. Stands in for the Rust crates until Tauri IPC lands.
+ * In-memory browser-preview backend for UI work without a running Tauri shell.
  * Only src/lib/api.ts (and the dev-only mock panel via mockControls) may import this.
  */
 import type {

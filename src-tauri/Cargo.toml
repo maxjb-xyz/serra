@@ -36,6 +36,7 @@ anyhow.workspace = true
 # and unit-tested. Drop this gate when Linux support lands.
 [target.'cfg(not(target_os = "linux"))'.dependencies]
 tauri = { version = "2", features = ["tray-icon"] }
+tauri-plugin-autostart = "2.7"
 
 [target.'cfg(windows)'.dependencies]
 windows = { workspace = true, features = [

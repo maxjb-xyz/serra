@@ -75,6 +75,21 @@ impl DetectShell {
         self.catalog.iter().map(catalog_dto).collect()
     }
 
+    pub fn game_presets(&self) -> Result<Vec<GamePreset>> {
+        self.catalog
+            .iter()
+            .map(|entry| load_preset(&entry.game_id, &self.presets_dir))
+            .filter_map(|preset| preset.transpose())
+            .collect()
+    }
+
+    pub fn game_preset(&self, preset_id: &str) -> Result<Option<GamePreset>> {
+        Ok(self
+            .game_presets()?
+            .into_iter()
+            .find(|preset| preset.id == preset_id))
+    }
+
     pub fn active_game(&mut self) -> Result<Option<ActiveGamePreset>> {
         let game_id = self.driver.current_foreground_game()?;
         match game_id {
@@ -293,6 +308,11 @@ mod tests {
     #[test]
     fn resolves_catalog_game_and_factory_preset() {
         let (mut shell, _, dir) = fixture();
+        assert_eq!(shell.game_presets().unwrap().len(), 1);
+        assert_eq!(
+            shell.game_preset("cs2-factory").unwrap().unwrap().game_id,
+            "cs2"
+        );
         let active = shell.active_game().unwrap().unwrap();
         assert_eq!(active.game.id, "cs2");
         assert_eq!(active.preset.unwrap().id, "cs2-factory");

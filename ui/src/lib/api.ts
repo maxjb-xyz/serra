@@ -10,6 +10,7 @@
  */
 import { Channel as IpcChannel, invoke, isTauri, type InvokeArgs } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
+import { disable as disableAutostart, enable as enableAutostart, isEnabled as isAutostartEnabled } from "@tauri-apps/plugin-autostart";
 import * as mock from "./mock";
 import type {
   ActiveGamePreset,
@@ -104,18 +105,12 @@ export const setMonitor = (patch: Partial<MonitorMix>): Promise<MonitorMix> =>
  */
 export const applyGeneralPreset = (preset: GeneralPreset): Promise<MixerState> =>
   backend("audio_apply_general_preset", { preset }, () => mock.applyGeneralPreset(preset));
-/** `presets_list_game` — TODO(milestone-2): wire to the serra-detect / preset catalog. Mock for now. */
-export const getGamePresets = (): Promise<GamePreset[]> => call(mock.getGamePresets);
-/**
- * `presets_apply_game` — applied for real by serra-audio (`Mixer::apply_per_game_preset`).
- * TODO(milestone-2): send only the id once the catalog moves to Rust; until then the preset is
- * looked up in the mock catalog and sent whole.
- */
-export const applyGamePreset = (id: GamePresetId): Promise<MixerState> => {
-  if (!inShell) return call(() => mock.applyGamePreset(id));
-  const preset = mock.getGamePresets().find((p) => p.id === id);
-  return preset ? invoke("presets_apply_game", { preset }) : Promise.reject(new Error(`unknown preset ${id}`));
-};
+/** `presets_list_game` — the same on-disk catalog used by automatic game detection. */
+export const getGamePresets = (): Promise<GamePreset[]> =>
+  backend("presets_list_game", undefined, mock.getGamePresets);
+/** `presets_apply_game` — resolves the catalog id and applies it in the shell. */
+export const applyGamePreset = (id: GamePresetId): Promise<MixerState> =>
+  backend("presets_apply_game", { id }, () => mock.applyGamePreset(id));
 
 /**
  * Live meter stream: `audio_subscribe_meters` feeds a Tauri `Channel<MeterFrame[]>` at ~60 Hz.
@@ -215,11 +210,24 @@ export const deleteScene = (id: SceneId): Promise<SceneState> =>
   backend("scenes_delete", { id }, () => mock.deleteScene(id));
 
 // ───────────────────────────── Settings (shell) ─────────────────────────────
-/** `settings_get` */
-export const getSettings = (): Promise<Settings> => backend("settings_get", undefined, mock.getSettings);
-/** `settings_set` */
-export const setSettings = (patch: Partial<Settings>): Promise<Settings> =>
-  backend("settings_set", { patch }, () => mock.setSettings(patch));
+/** `settings_get`; the OS registration is authoritative for launch-on-startup. */
+export async function getSettings(): Promise<Settings> {
+  if (!inShell) return call(mock.getSettings);
+  const [settings, launchOnStartup] = await Promise.all([
+    invoke<Settings>("settings_get"),
+    isAutostartEnabled(),
+  ]);
+  return { ...settings, launchOnStartup };
+}
+
+/** `settings_set`; updates the OS autostart registration before persisting that preference. */
+export async function setSettings(patch: Partial<Settings>): Promise<Settings> {
+  if (!inShell) return call(() => mock.setSettings(patch));
+  if (patch.launchOnStartup !== undefined) {
+    await (patch.launchOnStartup ? enableAutostart() : disableAutostart());
+  }
+  return invoke("settings_set", { patch });
+}
 
 /** Conflict-aware global bindings. Save-clip remains capture-owned. */
 export const listHotkeys = (): Promise<HotkeyBinding[]> =>

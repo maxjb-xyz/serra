@@ -268,8 +268,7 @@ pub enum PresetSource {
     User,
 }
 
-/// Per-game preset in the UI's shape. Until serra-detect and the preset catalog land
-/// (milestone 2) the catalog lives in the UI mock and the whole preset is sent over IPC.
+/// Per-game preset in the UI's shape, adapted from the shared on-disk preset catalog.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct GamePreset {

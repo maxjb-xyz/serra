@@ -270,7 +270,13 @@ export function StoreProvider({ children, fallback }: { children: ReactNode; fal
 
       setSettings: (p) => {
         patch((d) => ({ settings: { ...d.settings, ...p } }));
-        api.setSettings(p).catch(report);
+        api.setSettings(p).then(
+          (settings) => patch(() => ({ settings })),
+          (error) => {
+            patch(() => ({ settings: data.settings }));
+            report(error);
+          },
+        );
       },
       setMinimized: (minimized) => patchUi({ minimized }),
       setDevPanel: (devPanel) => patchUi({ devPanel }),

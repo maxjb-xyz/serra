@@ -90,6 +90,10 @@ mod app {
 
     pub fn run() {
         tauri::Builder::default()
+            .plugin(tauri_plugin_autostart::init(
+                tauri_plugin_autostart::MacosLauncher::LaunchAgent,
+                None,
+            ))
             .manage(MeterStreams::default())
             .manage(PerformanceState::default())
             .setup(|app| {
@@ -172,6 +176,7 @@ mod app {
                 commands::audio_set_mic_chain,
                 commands::audio_set_monitor,
                 commands::audio_apply_general_preset,
+                commands::presets_list_game,
                 commands::presets_apply_game,
                 commands::audio_subscribe_meters,
                 commands::audio_unsubscribe_meters,
@@ -318,9 +323,14 @@ mod app {
                         }
                     };
                     let mut active = active;
-                    // Settings persistence lands in milestone 7; until then the documented default
-                    // is auto-apply on.
-                    if let Some(preset) = preset {
+                    let auto_apply = match app.state::<commands::SettingsState>().lock() {
+                        Ok(settings) => settings
+                            .get()
+                            .should_auto_apply_game_preset(preset.is_some()),
+                        Err(_) => break,
+                    };
+                    if auto_apply {
+                        let preset = preset.expect("availability checked above");
                         let game_id = preset.game_id.clone();
                         let audio_shell = app.state::<commands::Shell>();
                         let mixer = match audio_shell.lock() {

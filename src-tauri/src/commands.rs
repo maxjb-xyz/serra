@@ -1,7 +1,7 @@
 //! `#[tauri::command]` handlers — thin wrappers over [`AudioShell`]. Names match the comments in
 //! `ui/src/lib/api.ts`. Arguments arrive camelCase from JS and are mapped to snake_case by Tauri.
 //!
-//! Sound, detect, clips, devices, and scenes are wired. Settings remain mock-backed in the UI.
+//! Sound, detect, clips, devices, scenes, settings, and hotkeys are wired to their shell owners.
 
 use crate::capture_state::{BufferPatch, CaptureShell, ClipDto};
 use crate::detect_state::{ActiveGamePreset, DetectShell, DetectedGameDto};
@@ -177,14 +177,22 @@ pub fn audio_apply_general_preset(
     Ok(state)
 }
 
-/// TODO(milestone-2): take just the preset id and resolve it from the serra-detect / preset
-/// catalog. Until that exists the catalog lives in the UI and the full preset is sent.
+#[tauri::command]
+pub fn presets_list_game(shell: State<'_, DetectState>) -> CmdResult<Vec<GamePreset>> {
+    lock_detect(&shell)?.game_presets().map_err(err)
+}
+
 #[tauri::command]
 pub fn presets_apply_game(
     app: AppHandle,
     shell: State<'_, Shell>,
-    preset: GamePreset,
+    detect: State<'_, DetectState>,
+    id: String,
 ) -> CmdResult<MixerState> {
+    let preset = lock_detect(&detect)?
+        .game_preset(&id)
+        .map_err(err)?
+        .ok_or_else(|| format!("unknown game preset {id}"))?;
     let state = lock(&shell)?.apply_game_preset(preset).map_err(err)?;
     emit_mixer_changed(&app, &state);
     Ok(state)
