@@ -1,3 +1,6 @@
+#[cfg(windows)]
+use audionimbus_sys as _;
+
 use std::path::{Path, PathBuf};
 
 fn main() {

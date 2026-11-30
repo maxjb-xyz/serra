@@ -398,7 +398,7 @@ async fn choose_capture_source(app: &AppHandle) -> CmdResult<serra_capture::Capt
         .PickSingleItemAsync()
         .map_err(anyhow::Error::from)
         .map_err(err)?
-        .await
+        .get()
         .context("capture source selection was canceled")
         .map_err(err)?;
     Ok(serra_capture::CaptureSource(item))
