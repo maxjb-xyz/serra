@@ -1,8 +1,8 @@
 use crate::Channel;
 use anyhow::{Context, Result};
-use std::collections::HashSet;
 use windows::core::Interface;
 use windows::Win32::Foundation::{CloseHandle, FALSE};
+use windows::Win32::Media::Audio::Endpoints::IAudioMeterInformation;
 use windows::Win32::Media::Audio::{
     IAudioSessionControl2, IAudioSessionManager2, IMMDevice, ISimpleAudioVolume,
 };
@@ -42,6 +42,7 @@ struct Session {
     pid: u32,
     process_name: Option<String>,
     volume: ISimpleAudioVolume,
+    meter: IAudioMeterInformation,
 }
 
 /// Applies each output channel to its independently owned Windows audio sessions.
@@ -51,33 +52,72 @@ pub fn apply_channel_volumes(
     game_pid: Option<u32>,
 ) -> Result<()> {
     let sessions = enumerate(endpoint)?;
-    let mut claimed = HashSet::new();
-
     // Specific targets claim sessions first. Media is deliberately evaluated last as the
     // catch-all, and Aux is unassigned until configurable targets are added.
-    for (channel, level, muted) in channel_states
-        .iter()
-        .filter(|(channel, _, _)| *channel != Channel::Media)
-        .chain(
-            channel_states
-                .iter()
-                .filter(|(channel, _, _)| *channel == Channel::Media),
-        )
-    {
-        let target = target_for(*channel, game_pid);
-        for session in &sessions {
-            if !claimed.contains(&session.pid) && matches_target(&target, session) {
+    for session in &sessions {
+        for (channel, level, muted) in channel_states
+            .iter()
+            .filter(|(channel, _, _)| *channel != Channel::Media)
+            .chain(
+                channel_states
+                    .iter()
+                    .filter(|(channel, _, _)| *channel == Channel::Media),
+            )
+        {
+            if matches_target(&target_for(*channel, game_pid), session) {
                 unsafe {
                     session
                         .volume
                         .SetMasterVolume(level.clamp(0.0, 1.0), std::ptr::null())?;
                     session.volume.SetMute(*muted, std::ptr::null())?;
                 }
-                claimed.insert(session.pid);
+                // A session belongs to exactly one channel, but a process may own several
+                // sessions; each of those sessions must receive the same channel volume.
+                break;
             }
         }
     }
     Ok(())
+}
+
+/// Returns the loudest session peak owned by each output channel on one endpoint.
+pub fn read_channel_peaks(
+    endpoint: &IMMDevice,
+    channels: &[Channel],
+    game_pid: Option<u32>,
+) -> Result<std::collections::HashMap<Channel, f32>> {
+    let sessions = enumerate(endpoint)?;
+    let mut peaks = channels
+        .iter()
+        .copied()
+        .map(|channel| (channel, 0.0_f32))
+        .collect::<std::collections::HashMap<_, _>>();
+    for session in &sessions {
+        if let Some(channel) = owning_channel(channels, game_pid, session) {
+            let peak = unsafe { session.meter.GetPeakValue()? }.clamp(0.0, 1.0);
+            peaks
+                .entry(channel)
+                .and_modify(|current| *current = current.max(peak));
+        }
+    }
+    Ok(peaks)
+}
+
+fn owning_channel(
+    channels: &[Channel],
+    game_pid: Option<u32>,
+    session: &Session,
+) -> Option<Channel> {
+    channels
+        .iter()
+        .filter(|channel| **channel != Channel::Media)
+        .chain(
+            channels
+                .iter()
+                .filter(|channel| **channel == Channel::Media),
+        )
+        .copied()
+        .find(|channel| matches_target(&target_for(*channel, game_pid), session))
 }
 
 fn matches_target(target: &ChannelTarget, session: &Session) -> bool {
@@ -111,10 +151,12 @@ fn enumerate(endpoint: &IMMDevice) -> Result<Vec<Session>> {
                 continue;
             }
             let volume: ISimpleAudioVolume = control2.cast()?;
+            let meter: IAudioMeterInformation = control2.cast()?;
             sessions.push(Session {
                 pid,
                 process_name: process_name(pid).ok(),
                 volume,
+                meter,
             });
         }
         Ok(sessions)

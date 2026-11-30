@@ -86,7 +86,7 @@ Sonar-like **virtual channels** still want **virtual audio endpoints**, so Disco
 2. **Do not silently bundle VB-Audio Cable or Voicemeeter.** Fine as a *user-provided* fallback if they already have one; redistribution needs a deal with VB-Audio. Dev convenience, not the product.
 3. **EqualizerAPO-style APOs** are excellent for EQ and do not replace virtual devices. Use an APO or an in-process EQ for equalization; use a virtual device for routing.
 
-**Build it in two slices:** real-headset mixer, meters, EQ, and per-game presets first (daily-driver useful). Before virtual endpoints exist, independent output sliders use Windows audio-session volume: Game targets the foreground game PID, Chat targets known voice-app processes, Media owns remaining application sessions, and Aux is unassigned. Mic remains physical input-endpoint volume. Output meters remain endpoint-level until process-loopback metering is added. Add virtual endpoints once signing is moving. The UI should not change when they land.
+**Build it in two slices:** real-headset mixer, meters, EQ, and per-game presets first (daily-driver useful). Before virtual endpoints exist, independent output sliders and meters use Windows audio sessions: Game targets the foreground game PID, Chat targets known voice-app processes, Media owns remaining application sessions, and Aux is unassigned. Mic remains physical input-endpoint volume and metering. Add virtual endpoints once signing is moving. The UI should not change when they land.
 
 ### Capture
 

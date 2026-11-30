@@ -1,6 +1,6 @@
-use super::sessions::apply_channel_volumes;
+use super::sessions::{apply_channel_volumes, read_channel_peaks};
 use super::{AudioBackend, DeviceChange, DeviceChangeCallback};
-use crate::{Channel, DeviceId, DeviceInfo, Direction, MixerState, ALL_CHANNELS};
+use crate::{Channel, DeviceId, DeviceInfo, Direction, MixerState};
 use anyhow::{Context, Result};
 use std::collections::HashMap;
 use windows::core::{implement, PCWSTR, PWSTR};
@@ -258,18 +258,33 @@ impl AudioBackend for WasapiBackend {
     }
 
     fn read_meters(&self) -> Result<HashMap<Channel, f32>> {
-        ALL_CHANNELS
-            .into_iter()
-            .map(|channel| {
-                let state = &self.current_state.channels[&channel];
-                let peak = if state.muted {
-                    0.0
-                } else {
-                    self.endpoint_peak(channel.direction(), state.output_device.as_ref())?
-                };
-                Ok((channel, peak))
-            })
-            .collect()
+        let mut peaks = HashMap::new();
+        let mut output_groups: HashMap<Option<DeviceId>, Vec<Channel>> = HashMap::new();
+        for channel in [Channel::Game, Channel::Chat, Channel::Media, Channel::Aux] {
+            let state = &self.current_state.channels[&channel];
+            output_groups
+                .entry(state.output_device.clone())
+                .or_default()
+                .push(channel);
+        }
+        for (device, channels) in output_groups {
+            let endpoint = self.endpoint_for(Direction::Output, device.as_ref())?;
+            peaks.extend(read_channel_peaks(&endpoint, &channels, self.game_target)?);
+        }
+        for (channel, peak) in &mut peaks {
+            if self.current_state.channels[channel].muted {
+                *peak = 0.0;
+            }
+        }
+
+        let mic = &self.current_state.channels[&Channel::Mic];
+        let mic_peak = if mic.muted {
+            0.0
+        } else {
+            self.endpoint_peak(Direction::Input, mic.output_device.as_ref())?
+        };
+        peaks.insert(Channel::Mic, mic_peak);
+        Ok(peaks)
     }
 
     fn rebind_on_device_change(&mut self, callback: DeviceChangeCallback) -> Result<()> {
