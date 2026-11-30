@@ -4,7 +4,7 @@ use std::io::{Seek, SeekFrom, Write};
 use std::path::Path;
 use std::time::Duration;
 
-pub(crate) const BUFFER_FPS: u32 = 5;
+pub(crate) const BUFFER_FPS: u32 = 2;
 pub(crate) const MAX_BUFFER_BYTES: usize = 512 * 1024 * 1024;
 
 #[derive(Clone, Debug)]

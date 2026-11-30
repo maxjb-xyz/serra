@@ -25,7 +25,7 @@ use windows::Win32::System::WinRT::Direct3D11::{
     CreateDirect3D11DeviceFromDXGIDevice, IDirect3DDxgiInterfaceAccess,
 };
 
-use crate::avi::{write_avi, FrameRing, VideoFrame};
+use crate::avi::{write_avi, FrameRing, VideoFrame, BUFFER_FPS};
 
 trait FrameEncoder: Send {
     fn encode_frame(&mut self, frame: &Direct3D11CaptureFrame) -> Result<()>;
@@ -37,19 +37,37 @@ trait FrameEncoder: Send {
 struct SoftwareAviEncoder {
     context: ID3D11DeviceContext,
     started: Instant,
+    last_readback: Option<Duration>,
     ring: FrameRing,
 }
 
 impl FrameEncoder for SoftwareAviEncoder {
     fn encode_frame(&mut self, frame: &Direct3D11CaptureFrame) -> Result<()> {
+        let elapsed = self.started.elapsed();
+        let minimum_gap = Duration::from_millis(1_000 / u64::from(BUFFER_FPS));
+        if self
+            .last_readback
+            .is_some_and(|last| elapsed.saturating_sub(last) < minimum_gap)
+        {
+            return Ok(());
+        }
+        self.last_readback = Some(elapsed);
         let surface = frame.Surface()?;
         let access: IDirect3DDxgiInterfaceAccess = surface.cast()?;
         let texture: ID3D11Texture2D = unsafe { access.GetInterface()? };
         let mut desc = D3D11_TEXTURE2D_DESC::default();
         unsafe { texture.GetDesc(&mut desc) };
         let content = frame.ContentSize()?;
-        let width = u32::try_from(content.Width).context("negative WGC frame width")?;
-        let height = u32::try_from(content.Height).context("negative WGC frame height")?;
+        let source_width = u32::try_from(content.Width).context("negative WGC frame width")?;
+        let source_height = u32::try_from(content.Height).context("negative WGC frame height")?;
+        if source_width == 0 || source_height == 0 {
+            return Err(anyhow!("WGC returned an empty frame"));
+        }
+        let scale = (source_width as f64 / 960.0)
+            .max(source_height as f64 / 540.0)
+            .max(1.0);
+        let width = (source_width as f64 / scale).floor() as u32;
+        let height = (source_height as f64 / scale).floor() as u32;
         desc.Usage = D3D11_USAGE_STAGING;
         desc.BindFlags = 0;
         desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ.0 as u32;
@@ -64,24 +82,31 @@ impl FrameEncoder for SoftwareAviEncoder {
             self.context
                 .Map(&staging, 0, D3D11_MAP_READ, 0, Some(&mut mapped))?
         };
-        let row_bytes = usize::try_from(width)?
-            .checked_mul(4)
-            .context("frame row overflow")?;
         let height_usize = usize::try_from(height)?;
+        let width_usize = usize::try_from(width)?;
+        let row_bytes = width_usize.checked_mul(4).context("frame row overflow")?;
         let mut bgra = Vec::with_capacity(
             row_bytes
                 .checked_mul(height_usize)
                 .context("frame size overflow")?,
         );
-        for row in 0..height_usize {
-            let source = unsafe { (mapped.pData as *const u8).add(row * mapped.RowPitch as usize) };
-            bgra.extend_from_slice(unsafe { std::slice::from_raw_parts(source, row_bytes) });
+        let source_width_usize = usize::try_from(source_width)?;
+        let source_height_usize = usize::try_from(source_height)?;
+        for target_y in 0..height_usize {
+            let source_y = target_y * source_height_usize / height_usize;
+            let source_row =
+                unsafe { (mapped.pData as *const u8).add(source_y * mapped.RowPitch as usize) };
+            for target_x in 0..width_usize {
+                let source_x = target_x * source_width_usize / width_usize;
+                let pixel = unsafe { std::slice::from_raw_parts(source_row.add(source_x * 4), 4) };
+                bgra.extend_from_slice(pixel);
+            }
         }
         unsafe { self.context.Unmap(&staging, 0) };
         self.ring.push(VideoFrame {
             width,
             height,
-            elapsed: self.started.elapsed(),
+            elapsed,
             bgra,
         });
         Ok(())
@@ -105,6 +130,7 @@ impl SoftwareAviEncoder {
         Self {
             context,
             started: Instant::now(),
+            last_readback: None,
             ring: FrameRing::new(length_secs),
         }
     }
