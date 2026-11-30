@@ -142,6 +142,8 @@ mod mock {
 pub use mock::MockBackend;
 
 #[cfg(windows)]
+mod sessions;
+#[cfg(windows)]
 mod wasapi;
 #[cfg(windows)]
 pub use wasapi::WasapiBackend;
