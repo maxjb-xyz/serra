@@ -2920,6 +2920,7 @@ name = "serra"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "audionimbus-sys",
  "serde",
  "serde_json",
  "serra-audio",

@@ -24,6 +24,7 @@ Serra targets Windows first. The Rust crates are OS-aware (`cfg(windows)` for re
 Prerequisites:
 - [Rust](https://rustup.rs/) (stable)
 - [Node.js](https://nodejs.org/) 20+ and npm
+- LLVM/Clang with `libclang` available (required by `audionimbus-sys` bindgen)
 - Windows 10 2004+ or Windows 11 for full functionality
 
 ```sh
