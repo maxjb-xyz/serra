@@ -1,14 +1,12 @@
 //! Windows Graphics Capture backend.
 //!
-//! WGC session and frame delivery are live. GPU encoding is deliberately isolated behind
-//! `FrameEncoder`; the current software implementation records frame timing and emits a valid,
-//! empty AVI stream on save. It is a functional fallback artifact, not the final media pipeline.
+//! WGC surfaces are copied to CPU-readable staging textures and retained in a throttled rolling
+//! buffer. The software fallback writes those real BGRA pixels as uncompressed AVI video.
 
 use super::*;
 use anyhow::anyhow;
-use std::io::Write;
 use std::sync::{Arc, Mutex};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use windows::core::{IInspectable, Interface};
 use windows::Foundation::{EventRegistrationToken, TypedEventHandler};
 use windows::Graphics::Capture::{
@@ -18,38 +16,97 @@ use windows::Graphics::DirectX::Direct3D11::IDirect3DDevice;
 use windows::Graphics::DirectX::DirectXPixelFormat;
 use windows::Win32::Graphics::Direct3D::D3D_DRIVER_TYPE_HARDWARE;
 use windows::Win32::Graphics::Direct3D11::{
-    D3D11CreateDevice, ID3D11Device, D3D11_CREATE_DEVICE_BGRA_SUPPORT, D3D11_SDK_VERSION,
+    D3D11CreateDevice, ID3D11Device, ID3D11DeviceContext, ID3D11Texture2D, D3D11_CPU_ACCESS_READ,
+    D3D11_CREATE_DEVICE_BGRA_SUPPORT, D3D11_MAPPED_SUBRESOURCE, D3D11_MAP_READ, D3D11_SDK_VERSION,
+    D3D11_TEXTURE2D_DESC, D3D11_USAGE_STAGING,
 };
 use windows::Win32::Graphics::Dxgi::IDXGIDevice;
-use windows::Win32::System::WinRT::Direct3D11::CreateDirect3D11DeviceFromDXGIDevice;
+use windows::Win32::System::WinRT::Direct3D11::{
+    CreateDirect3D11DeviceFromDXGIDevice, IDirect3DDxgiInterfaceAccess,
+};
+
+use crate::avi::{write_avi, FrameRing, VideoFrame};
 
 trait FrameEncoder: Send {
     fn encode_frame(&mut self, frame: &Direct3D11CaptureFrame) -> Result<()>;
     fn flush(&mut self, path: &Path) -> Result<()>;
-    fn frame_count(&self) -> u64;
+    fn frame_count(&self) -> usize;
+    fn buffered_duration(&self) -> Duration;
 }
 
-#[derive(Default)]
 struct SoftwareAviEncoder {
-    frames_seen: u64,
+    context: ID3D11DeviceContext,
+    started: Instant,
+    ring: FrameRing,
 }
 
 impl FrameEncoder for SoftwareAviEncoder {
-    fn encode_frame(&mut self, _frame: &Direct3D11CaptureFrame) -> Result<()> {
-        self.frames_seen += 1;
+    fn encode_frame(&mut self, frame: &Direct3D11CaptureFrame) -> Result<()> {
+        let surface = frame.Surface()?;
+        let access: IDirect3DDxgiInterfaceAccess = surface.cast()?;
+        let texture: ID3D11Texture2D = unsafe { access.GetInterface()? };
+        let mut desc = D3D11_TEXTURE2D_DESC::default();
+        unsafe { texture.GetDesc(&mut desc) };
+        let content = frame.ContentSize()?;
+        let width = u32::try_from(content.Width).context("negative WGC frame width")?;
+        let height = u32::try_from(content.Height).context("negative WGC frame height")?;
+        desc.Usage = D3D11_USAGE_STAGING;
+        desc.BindFlags = 0;
+        desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ.0 as u32;
+        desc.MiscFlags = 0;
+        let device = unsafe { self.context.GetDevice()? };
+        let mut staging = None;
+        unsafe { device.CreateTexture2D(&desc, None, Some(&mut staging))? };
+        let staging = staging.context("D3D11 did not create a staging texture")?;
+        unsafe { self.context.CopyResource(&staging, &texture) };
+        let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
+        unsafe {
+            self.context
+                .Map(&staging, 0, D3D11_MAP_READ, 0, Some(&mut mapped))?
+        };
+        let row_bytes = usize::try_from(width)?
+            .checked_mul(4)
+            .context("frame row overflow")?;
+        let height_usize = usize::try_from(height)?;
+        let mut bgra = Vec::with_capacity(
+            row_bytes
+                .checked_mul(height_usize)
+                .context("frame size overflow")?,
+        );
+        for row in 0..height_usize {
+            let source = unsafe { (mapped.pData as *const u8).add(row * mapped.RowPitch as usize) };
+            bgra.extend_from_slice(unsafe { std::slice::from_raw_parts(source, row_bytes) });
+        }
+        unsafe { self.context.Unmap(&staging, 0) };
+        self.ring.push(VideoFrame {
+            width,
+            height,
+            elapsed: self.started.elapsed(),
+            bgra,
+        });
         Ok(())
     }
 
     fn flush(&mut self, path: &Path) -> Result<()> {
-        // A minimal RIFF AVI container. Frame pixel readback/encoding is the future encoder seam;
-        // this remains playable as a zero-frame AVI rather than creating a fake MP4 payload.
-        let mut file = fs::File::create(path)?;
-        file.write_all(b"RIFF\x18\x00\x00\x00AVI LIST\x0c\x00\x00\x00moviidx1\x00\x00\x00\x00")?;
+        write_avi(path, self.ring.frames())?;
         Ok(())
     }
 
-    fn frame_count(&self) -> u64 {
-        self.frames_seen
+    fn frame_count(&self) -> usize {
+        self.ring.frames().len()
+    }
+    fn buffered_duration(&self) -> Duration {
+        self.ring.duration()
+    }
+}
+
+impl SoftwareAviEncoder {
+    fn new(context: ID3D11DeviceContext, length_secs: u32) -> Self {
+        Self {
+            context,
+            started: Instant::now(),
+            ring: FrameRing::new(length_secs),
+        }
     }
 }
 
@@ -62,7 +119,7 @@ struct ActiveCapture {
 pub struct WgcCaptureBackend {
     item: GraphicsCaptureItem,
     state: BufferState,
-    encoder: Arc<Mutex<Box<dyn FrameEncoder>>>,
+    encoder: Option<Arc<Mutex<Box<dyn FrameEncoder>>>>,
     active: Option<ActiveCapture>,
 }
 
@@ -88,12 +145,12 @@ impl WgcCaptureBackend {
                 hotkey,
                 save_path,
             },
-            encoder: Arc::new(Mutex::new(Box::<SoftwareAviEncoder>::default())),
+            encoder: None,
             active: None,
         }
     }
 
-    fn d3d_device() -> Result<IDirect3DDevice> {
+    fn d3d_device() -> Result<(IDirect3DDevice, ID3D11DeviceContext)> {
         let mut device: Option<ID3D11Device> = None;
         unsafe {
             D3D11CreateDevice(
@@ -108,9 +165,11 @@ impl WgcCaptureBackend {
                 None,
             )?;
         }
-        let dxgi: IDXGIDevice = device.context("D3D11 did not return a device")?.cast()?;
+        let device = device.context("D3D11 did not return a device")?;
+        let context = unsafe { device.GetImmediateContext()? };
+        let dxgi: IDXGIDevice = device.cast()?;
         let inspectable: IInspectable = unsafe { CreateDirect3D11DeviceFromDXGIDevice(&dxgi)? };
-        Ok(inspectable.cast()?)
+        Ok((inspectable.cast()?, context))
     }
 
     fn find_clip(&self, id: &ClipId) -> Result<Clip> {
@@ -135,7 +194,10 @@ impl CaptureBackend for WgcCaptureBackend {
         if self.active.is_some() {
             self.stop_buffer()?;
         }
-        let device = Self::d3d_device()?;
+        let (device, context) = Self::d3d_device()?;
+        let sink: Arc<Mutex<Box<dyn FrameEncoder>>> = Arc::new(Mutex::new(Box::new(
+            SoftwareAviEncoder::new(context, length_secs),
+        )));
         let size = self.item.Size()?;
         let frame_pool = Direct3D11CaptureFramePool::CreateFreeThreaded(
             &device,
@@ -144,12 +206,12 @@ impl CaptureBackend for WgcCaptureBackend {
             size,
         )?;
         let session = frame_pool.CreateCaptureSession(&self.item)?;
-        let sink = Arc::clone(&self.encoder);
+        let callback_sink = Arc::clone(&sink);
         let frame_token = frame_pool.FrameArrived(&TypedEventHandler::new(
             move |pool: &Option<Direct3D11CaptureFramePool>, _: &Option<IInspectable>| {
                 if let Some(pool) = pool {
                     if let Ok(frame) = pool.TryGetNextFrame() {
-                        if let Ok(mut encoder) = sink.lock() {
+                        if let Ok(mut encoder) = callback_sink.lock() {
                             if let Err(error) = encoder.encode_frame(&frame) {
                                 tracing::error!(%error, "failed to process WGC frame");
                             }
@@ -165,6 +227,7 @@ impl CaptureBackend for WgcCaptureBackend {
             session,
             frame_token,
         });
+        self.encoder = Some(sink);
         self.state.armed = true;
         self.state.length_secs = length_secs;
         self.state.encoder = encoder;
@@ -180,6 +243,7 @@ impl CaptureBackend for WgcCaptureBackend {
         }
         self.state.armed = false;
         self.state.filled_secs = 0;
+        self.encoder = None;
         Ok(())
     }
 
@@ -191,30 +255,43 @@ impl CaptureBackend for WgcCaptureBackend {
         let now = SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis() as u64;
         let id = ClipId::new(format!("clip-{now}"));
         let path = self.state.save_path.join(format!("{}.avi", id.0));
-        let mut encoder = self
+        let sink = self
             .encoder
+            .as_ref()
+            .context("replay buffer encoder is unavailable")?;
+        let mut encoder = sink
             .lock()
             .map_err(|_| anyhow!("frame encoder lock was poisoned"))?;
         encoder.flush(&path)?;
         let frames = encoder.frame_count();
+        let duration = encoder.buffered_duration();
         let clip = Clip {
             id,
             title: format!("Clip {now}"),
             game: None,
             scene: None,
             created_at: now,
-            duration_ms: u64::from(self.state.length_secs) * 1_000,
+            duration_ms: duration.as_millis() as u64,
             size_bytes: fs::metadata(&path)?.len(),
             path,
             trigger,
         };
-        tracing::info!(frames, "saved WGC capture artifact");
+        tracing::info!(frames, "saved WGC software AVI clip");
         write_clip_metadata(&clip)?;
         Ok(clip)
     }
 
     fn buffer_state(&self) -> BufferState {
-        self.state.clone()
+        let mut state = self.state.clone();
+        if let Some(encoder) = &self.encoder {
+            if let Ok(encoder) = encoder.lock() {
+                state.filled_secs = encoder
+                    .buffered_duration()
+                    .as_secs()
+                    .min(u64::from(u32::MAX)) as u32;
+            }
+        }
+        state
     }
     fn list_clips(&self, library_dir: &Path) -> Result<Vec<Clip>> {
         scan_library(library_dir)
