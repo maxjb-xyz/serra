@@ -105,6 +105,43 @@ fn mock_backend_returns_deterministic_meters() {
 }
 
 #[test]
+fn mock_tracks_output_channels_independently() {
+    let mut backend = MockBackend::default();
+    let mut state = MixerState::default();
+    state.channels.get_mut(&Channel::Game).unwrap().level = 0.25;
+    state.channels.get_mut(&Channel::Chat).unwrap().level = 0.8;
+    backend.apply_mixer_state(&state).unwrap();
+
+    assert_eq!(backend.channel_volume(Channel::Game), Some((0.25, false)));
+    assert_eq!(backend.channel_volume(Channel::Chat), Some((0.8, false)));
+
+    state.channels.get_mut(&Channel::Game).unwrap().level = 0.4;
+    backend.apply_mixer_state(&state).unwrap();
+    assert_eq!(backend.channel_volume(Channel::Game), Some((0.4, false)));
+    assert_eq!(backend.channel_volume(Channel::Chat), Some((0.8, false)));
+}
+
+#[test]
+fn mock_keeps_mic_on_the_endpoint_volume_path() {
+    let mut backend = MockBackend::default();
+    let mut state = MixerState::default();
+    let mic = state.channels.get_mut(&Channel::Mic).unwrap();
+    mic.level = 0.35;
+    mic.muted = true;
+    backend.apply_mixer_state(&state).unwrap();
+    assert_eq!(backend.mic_endpoint_volume(), (0.35, true));
+}
+
+#[test]
+fn mock_accepts_foreground_game_pid_updates() {
+    let mut backend = MockBackend::default();
+    backend.set_game_target(Some(4242)).unwrap();
+    assert_eq!(backend.game_target(), Some(4242));
+    backend.set_game_target(None).unwrap();
+    assert_eq!(backend.game_target(), None);
+}
+
+#[test]
 fn starter_presets_match_the_shared_schema() {
     let valorant: PerGamePreset =
         serde_json::from_str(include_str!("../../../presets/valorant.json")).unwrap();

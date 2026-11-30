@@ -17,38 +17,9 @@ pub trait AudioBackend {
     fn list_output_devices(&self) -> Result<Vec<DeviceInfo>>;
     fn list_input_devices(&self) -> Result<Vec<DeviceInfo>>;
     fn apply_mixer_state(&mut self, state: &MixerState) -> Result<()>;
+    fn set_game_target(&mut self, pid: Option<u32>) -> Result<()>;
     fn read_meters(&self) -> Result<HashMap<Channel, f32>>;
     fn rebind_on_device_change(&mut self, callback: DeviceChangeCallback) -> Result<()>;
-}
-
-#[cfg(any(windows, test))]
-fn endpoint_group_key(
-    channel: Channel,
-    device: Option<&DeviceId>,
-) -> (crate::Direction, Option<DeviceId>) {
-    (channel.direction(), device.cloned())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn default_input_and_output_endpoints_have_distinct_group_keys() {
-        assert_ne!(
-            endpoint_group_key(Channel::Mic, None),
-            endpoint_group_key(Channel::Aux, None)
-        );
-    }
-
-    #[test]
-    fn output_channels_on_the_same_device_share_a_group_key() {
-        let device = DeviceId::new("shared-output");
-        assert_eq!(
-            endpoint_group_key(Channel::Game, Some(&device)),
-            endpoint_group_key(Channel::Chat, Some(&device))
-        );
-    }
 }
 
 #[cfg(not(windows))]
@@ -60,6 +31,9 @@ mod mock {
         output_devices: Vec<DeviceInfo>,
         input_devices: Vec<DeviceInfo>,
         state: MixerState,
+        game_target: Option<u32>,
+        channel_levels: HashMap<Channel, (f32, bool)>,
+        mic_endpoint_level: (f32, bool),
         callback: Option<DeviceChangeCallback>,
     }
 
@@ -88,6 +62,9 @@ mod mock {
                     is_default: true,
                 }],
                 state: MixerState::default(),
+                game_target: None,
+                channel_levels: HashMap::new(),
+                mic_endpoint_level: (1.0, false),
                 callback: None,
             }
         }
@@ -98,6 +75,18 @@ mod mock {
             if let Some(callback) = &self.callback {
                 callback(change);
             }
+        }
+
+        pub fn game_target(&self) -> Option<u32> {
+            self.game_target
+        }
+
+        pub fn channel_volume(&self, channel: Channel) -> Option<(f32, bool)> {
+            self.channel_levels.get(&channel).copied()
+        }
+
+        pub fn mic_endpoint_volume(&self) -> (f32, bool) {
+            self.mic_endpoint_level
         }
     }
 
@@ -112,6 +101,18 @@ mod mock {
 
         fn apply_mixer_state(&mut self, state: &MixerState) -> Result<()> {
             self.state = state.clone();
+            for channel in [Channel::Game, Channel::Chat, Channel::Media, Channel::Aux] {
+                let channel_state = &state.channels[&channel];
+                self.channel_levels
+                    .insert(channel, (channel_state.level, channel_state.muted));
+            }
+            let mic = &state.channels[&Channel::Mic];
+            self.mic_endpoint_level = (mic.level, mic.muted);
+            Ok(())
+        }
+
+        fn set_game_target(&mut self, pid: Option<u32>) -> Result<()> {
+            self.game_target = pid;
             Ok(())
         }
 
@@ -141,6 +142,8 @@ mod mock {
 #[cfg(not(windows))]
 pub use mock::MockBackend;
 
+#[cfg(windows)]
+mod sessions;
 #[cfg(windows)]
 mod wasapi;
 #[cfg(windows)]
