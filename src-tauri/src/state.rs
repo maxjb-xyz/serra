@@ -396,6 +396,9 @@ mod tests {
             self.applied.lock().unwrap().push(state.clone());
             Ok(())
         }
+        fn set_game_target(&mut self, _: Option<u32>) -> anyhow::Result<()> {
+            Ok(())
+        }
         fn read_meters(&self) -> anyhow::Result<HashMap<audio::Channel, f32>> {
             Ok(audio::ALL_CHANNELS.into_iter().map(|c| (c, 0.5)).collect())
         }

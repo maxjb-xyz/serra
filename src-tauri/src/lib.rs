@@ -39,6 +39,7 @@ mod app {
     use crate::tray;
     use serra_audio::{DeviceChange, DeviceChangeCallback};
     use serra_detect::GameDetector;
+    use std::collections::HashMap;
     use std::sync::{mpsc, Arc, Mutex};
     use std::time::Duration;
     use tauri::{AppHandle, Emitter, Manager, WindowEvent};
@@ -286,12 +287,43 @@ mod app {
         std::thread::Builder::new()
             .name("serra-game-watcher".into())
             .spawn(move || {
+                let mut game_pids = HashMap::new();
+                let mut foreground_pid = None;
                 while let Ok(event) = changes.recv() {
                     let game_focused = matches!(
                         &event,
                         serra_detect::DetectionEvent::GameLaunched(_)
                             | serra_detect::DetectionEvent::ForegroundChanged(Some(_))
                     );
+                    let next_foreground_pid = match &event {
+                        serra_detect::DetectionEvent::GameLaunched(game) => {
+                            game_pids.insert(game.game_id.clone(), game.pid);
+                            foreground_pid
+                        }
+                        serra_detect::DetectionEvent::ForegroundChanged(Some(game_id)) => {
+                            game_pids.get(game_id).copied()
+                        }
+                        serra_detect::DetectionEvent::ForegroundChanged(None) => None,
+                        serra_detect::DetectionEvent::GameExited(game_id) => {
+                            let exited_pid = game_pids.remove(game_id);
+                            if exited_pid == foreground_pid {
+                                None
+                            } else {
+                                foreground_pid
+                            }
+                        }
+                    };
+                    if next_foreground_pid != foreground_pid {
+                        foreground_pid = next_foreground_pid;
+                        let audio_shell = app.state::<commands::Shell>();
+                        let result = match audio_shell.lock() {
+                            Ok(shell) => shell.engine().set_game_target(foreground_pid),
+                            Err(_) => break,
+                        };
+                        if let Err(error) = result {
+                            eprintln!("serra: game audio target update failed: {error:#}");
+                        }
+                    }
                     let detect_shell = app.state::<commands::DetectState>();
                     let update = match detect_shell.lock() {
                         Ok(mut shell) => shell.handle_event(event),

@@ -16,6 +16,7 @@ type Reply<T> = mpsc::Sender<Result<T>>;
 
 enum Request {
     Apply(MixerState, Reply<()>),
+    SetGameTarget(Option<u32>, Reply<()>),
     ListEndpoints(Reply<Vec<AudioEndpoint>>),
     ReadMeters(Reply<HashMap<Channel, f32>>),
 }
@@ -68,6 +69,11 @@ impl AudioEngine {
         self.request(|reply| Request::Apply(state, reply))
     }
 
+    /// Selects the foreground game's process for the Game audio-session channel.
+    pub fn set_game_target(&self, pid: Option<u32>) -> Result<()> {
+        self.request(|reply| Request::SetGameTarget(pid, reply))
+    }
+
     /// Output (render) endpoints followed by input (capture) endpoints.
     pub fn list_endpoints(&self) -> Result<Vec<AudioEndpoint>> {
         self.request(Request::ListEndpoints)
@@ -85,6 +91,9 @@ fn serve<B: AudioBackend>(mut backend: B, rx: mpsc::Receiver<Request>) {
         match request {
             Request::Apply(state, reply) => {
                 let _ = reply.send(backend.apply_mixer_state(&state));
+            }
+            Request::SetGameTarget(pid, reply) => {
+                let _ = reply.send(backend.set_game_target(pid));
             }
             Request::ListEndpoints(reply) => {
                 let _ = reply.send(list_endpoints(&backend));
@@ -117,6 +126,7 @@ fn serve_unavailable(error: &str, rx: mpsc::Receiver<Request>) {
     for request in rx {
         match request {
             Request::Apply(_, reply) => fail(reply, error),
+            Request::SetGameTarget(_, reply) => fail(reply, error),
             Request::ListEndpoints(reply) => fail(reply, error),
             Request::ReadMeters(reply) => fail(reply, error),
         }
