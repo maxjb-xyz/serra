@@ -25,6 +25,16 @@ impl Default for MockCaptureBackend {
 }
 
 impl MockCaptureBackend {
+    /// Simulates captured time for deterministic consumers and tests.
+    pub fn advance_buffer(&mut self, elapsed_secs: u32) {
+        if self.state.armed {
+            self.state.filled_secs = self
+                .state
+                .filled_secs
+                .saturating_add(elapsed_secs)
+                .min(self.state.length_secs);
+        }
+    }
     pub fn set_clip_context(&mut self, id: &ClipId, game: Option<String>, scene: Option<String>) {
         if let Some(clip) = self.clips.iter_mut().find(|clip| &clip.id == id) {
             clip.game = game;
@@ -47,7 +57,7 @@ impl CaptureBackend for MockCaptureBackend {
         self.state.armed = true;
         self.state.length_secs = length_secs;
         self.state.encoder = encoder;
-        self.state.filled_secs = length_secs;
+        self.state.filled_secs = 0;
         Ok(())
     }
     fn stop_buffer(&mut self) -> Result<()> {
