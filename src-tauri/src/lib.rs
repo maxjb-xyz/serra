@@ -194,6 +194,7 @@ mod app {
                 commands::audio_set_mic_chain,
                 commands::audio_set_monitor,
                 commands::audio_apply_general_preset,
+                commands::presets_list_game,
                 commands::presets_apply_game,
                 commands::audio_subscribe_meters,
                 commands::audio_unsubscribe_meters,
