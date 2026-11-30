@@ -527,9 +527,9 @@ mod tests {
     #[test]
     fn finds_existing_factory_preset_files() {
         let presets = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../presets");
-        for id in ["valorant", "cs2"] {
-            let path = preset_path_for_game(&GameId::new(id), &presets);
-            assert!(path.is_some(), "missing {id} preset");
+        for entry in starter_catalog() {
+            let path = preset_path_for_game(&entry.game_id, &presets);
+            assert!(path.is_some(), "missing {} preset", entry.game_id.0);
         }
         assert_eq!(
             preset_path_for_game(&GameId::new("unknown"), &presets),

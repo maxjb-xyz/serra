@@ -1,0 +1,21 @@
+{
+  "game_id": "fortnite",
+  "channel_eq": {
+    "game": {
+      "name": "Fortnite Balanced",
+      "bands": [
+        { "freq_hz": 100.0, "gain_db": -1.0, "q": 0.8 },
+        { "freq_hz": 2200.0, "gain_db": 2.0, "q": 1.0 },
+        { "freq_hz": 6000.0, "gain_db": 1.0, "q": 0.9 }
+      ]
+    },
+    "chat": {
+      "name": "Fortnite Party Chat",
+      "bands": [
+        { "freq_hz": 180.0, "gain_db": -1.0, "q": 0.8 },
+        { "freq_hz": 1900.0, "gain_db": 1.5, "q": 1.0 }
+      ]
+    }
+  },
+  "spatial_enabled": true
+}
