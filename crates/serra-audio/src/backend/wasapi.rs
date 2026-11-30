@@ -1,6 +1,6 @@
 use super::sessions::{apply_channel_volumes, read_channel_peaks};
 use super::{AudioBackend, DeviceChange, DeviceChangeCallback};
-use crate::{Channel, DeviceId, DeviceInfo, Direction, MixerState};
+use crate::{Channel, ChannelState, DeviceId, DeviceInfo, Direction, MixerState};
 use anyhow::{Context, Result};
 use std::collections::HashMap;
 use windows::core::{implement, PCWSTR, PWSTR};
@@ -78,6 +78,7 @@ pub struct WasapiBackend {
     enumerator: IMMDeviceEnumerator,
     notification_client: Option<IMMNotificationClient>,
     current_state: MixerState,
+    last_applied_mic: Option<ChannelState>,
     game_target: Option<u32>,
 }
 
@@ -101,6 +102,7 @@ impl WasapiBackend {
                 enumerator,
                 notification_client: None,
                 current_state: MixerState::default(),
+                last_applied_mic: None,
                 game_target: None,
             })
         }
@@ -241,12 +243,15 @@ impl AudioBackend for WasapiBackend {
         }
 
         let mic = &state.channels[&Channel::Mic];
-        self.set_endpoint_volume(
-            Direction::Input,
-            mic.output_device.as_ref(),
-            mic.level,
-            mic.muted,
-        )?;
+        if self.last_applied_mic.as_ref() != Some(mic) {
+            self.set_endpoint_volume(
+                Direction::Input,
+                mic.output_device.as_ref(),
+                mic.level,
+                mic.muted,
+            )?;
+            self.last_applied_mic = Some(mic.clone());
+        }
         self.current_state = state.clone();
         Ok(())
     }
