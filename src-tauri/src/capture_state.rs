@@ -108,6 +108,16 @@ impl CaptureShell {
         state
     }
 
+    #[cfg(windows)]
+    pub fn capture_source_configured(&self) -> bool {
+        self.backend.capture_source_configured()
+    }
+
+    #[cfg(windows)]
+    pub fn set_capture_source(&mut self, source: serra_capture::CaptureSource) -> Result<()> {
+        self.backend.set_capture_source(source)
+    }
+
     pub fn set_buffer(&mut self, patch: BufferPatch) -> Result<BufferState> {
         let current = self.buffer_state();
         if patch.filled_secs.is_some() {

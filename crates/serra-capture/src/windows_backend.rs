@@ -60,7 +60,7 @@ struct ActiveCapture {
 }
 
 pub struct WgcCaptureBackend {
-    item: GraphicsCaptureItem,
+    item: Option<GraphicsCaptureItem>,
     state: BufferState,
     encoder: Arc<Mutex<Box<dyn FrameEncoder>>>,
     active: Option<ActiveCapture>,
@@ -76,10 +76,11 @@ impl std::fmt::Debug for WgcCaptureBackend {
 }
 
 impl WgcCaptureBackend {
-    /// Creates a backend for an item selected by the shell's `GraphicsCapturePicker`.
-    pub fn new(item: GraphicsCaptureItem, save_path: PathBuf, hotkey: String) -> Self {
+    /// Creates a backend without opening a capture picker. The shell supplies a source when the
+    /// user first arms the replay buffer.
+    pub fn new_unconfigured(save_path: PathBuf, hotkey: String) -> Self {
         Self {
-            item,
+            item: None,
             state: BufferState {
                 armed: false,
                 length_secs: 30,
@@ -128,6 +129,18 @@ impl Drop for WgcCaptureBackend {
 }
 
 impl CaptureBackend for WgcCaptureBackend {
+    fn capture_source_configured(&self) -> bool {
+        self.item.is_some()
+    }
+
+    fn set_capture_source(&mut self, source: CaptureSource) -> Result<()> {
+        if self.active.is_some() {
+            self.stop_buffer()?;
+        }
+        self.item = Some(source.0);
+        Ok(())
+    }
+
     fn start_buffer(&mut self, length_secs: u32, encoder: Encoder) -> Result<()> {
         if length_secs == 0 {
             return Err(anyhow!("replay buffer length must be greater than zero"));
@@ -135,15 +148,19 @@ impl CaptureBackend for WgcCaptureBackend {
         if self.active.is_some() {
             self.stop_buffer()?;
         }
+        let item = self
+            .item
+            .as_ref()
+            .context("choose a capture source before starting the replay buffer")?;
         let device = Self::d3d_device()?;
-        let size = self.item.Size()?;
+        let size = item.Size()?;
         let frame_pool = Direct3D11CaptureFramePool::CreateFreeThreaded(
             &device,
             DirectXPixelFormat::B8G8R8A8UIntNormalized,
             3,
             size,
         )?;
-        let session = frame_pool.CreateCaptureSession(&self.item)?;
+        let session = frame_pool.CreateCaptureSession(item)?;
         let sink = Arc::clone(&self.encoder);
         let frame_token = frame_pool.FrameArrived(&TypedEventHandler::new(
             move |pool: &Option<Direct3D11CaptureFramePool>, _: &Option<IInspectable>| {

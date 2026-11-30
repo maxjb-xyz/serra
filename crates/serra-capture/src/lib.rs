@@ -84,7 +84,20 @@ pub struct BufferState {
     pub save_path: PathBuf,
 }
 
+#[cfg(windows)]
+pub struct CaptureSource(pub windows::Graphics::Capture::GraphicsCaptureItem);
+
 pub trait CaptureBackend {
+    #[cfg(windows)]
+    fn capture_source_configured(&self) -> bool {
+        true
+    }
+    #[cfg(windows)]
+    fn set_capture_source(&mut self, _source: CaptureSource) -> Result<()> {
+        Err(anyhow::anyhow!(
+            "this capture backend does not accept a WGC source"
+        ))
+    }
     fn start_buffer(&mut self, length_secs: u32, encoder: Encoder) -> Result<()>;
     fn stop_buffer(&mut self) -> Result<()>;
     fn save_clip(&mut self, trigger: ClipTrigger) -> Result<Clip>;
