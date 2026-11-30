@@ -1,4 +1,5 @@
-use super::{endpoint_group_key, AudioBackend, DeviceChange, DeviceChangeCallback};
+use super::sessions::apply_channel_volumes;
+use super::{AudioBackend, DeviceChange, DeviceChangeCallback};
 use crate::{Channel, DeviceId, DeviceInfo, Direction, MixerState, ALL_CHANNELS};
 use anyhow::{Context, Result};
 use std::collections::HashMap;
@@ -77,6 +78,7 @@ pub struct WasapiBackend {
     enumerator: IMMDeviceEnumerator,
     notification_client: Option<IMMNotificationClient>,
     current_state: MixerState,
+    game_target: Option<u32>,
 }
 
 impl std::fmt::Debug for WasapiBackend {
@@ -99,6 +101,7 @@ impl WasapiBackend {
                 enumerator,
                 notification_client: None,
                 current_state: MixerState::default(),
+                game_target: None,
             })
         }
     }
@@ -223,22 +226,35 @@ impl AudioBackend for WasapiBackend {
     }
 
     fn apply_mixer_state(&mut self, state: &MixerState) -> Result<()> {
-        // Until Serra's virtual endpoints land, channels assigned to the same physical
-        // endpoint converge on the last state for that endpoint. Grouping makes that
-        // behavior deterministic and avoids redundant COM calls.
-        let mut endpoint_states = HashMap::new();
-        for channel in ALL_CHANNELS {
+        let mut output_groups: HashMap<Option<DeviceId>, Vec<(Channel, f32, bool)>> =
+            HashMap::new();
+        for channel in [Channel::Game, Channel::Chat, Channel::Media, Channel::Aux] {
             let channel_state = &state.channels[&channel];
-            endpoint_states.insert(
-                endpoint_group_key(channel, channel_state.output_device.as_ref()),
-                (channel_state.level, channel_state.muted),
-            );
+            output_groups
+                .entry(channel_state.output_device.clone())
+                .or_default()
+                .push((channel, channel_state.level, channel_state.muted));
         }
-        for ((direction, device), (level, muted)) in endpoint_states {
-            self.set_endpoint_volume(direction, device.as_ref(), level, muted)?;
+        for (device, channel_states) in output_groups {
+            let endpoint = self.endpoint_for(Direction::Output, device.as_ref())?;
+            apply_channel_volumes(&endpoint, &channel_states, self.game_target)?;
         }
+
+        let mic = &state.channels[&Channel::Mic];
+        self.set_endpoint_volume(
+            Direction::Input,
+            mic.output_device.as_ref(),
+            mic.level,
+            mic.muted,
+        )?;
         self.current_state = state.clone();
         Ok(())
+    }
+
+    fn set_game_target(&mut self, pid: Option<u32>) -> Result<()> {
+        self.game_target = pid;
+        let state = self.current_state.clone();
+        self.apply_mixer_state(&state)
     }
 
     fn read_meters(&self) -> Result<HashMap<Channel, f32>> {
