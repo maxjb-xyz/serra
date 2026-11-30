@@ -10,6 +10,7 @@
  */
 import { Channel as IpcChannel, invoke, isTauri, type InvokeArgs } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
+import { disable as disableAutostart, enable as enableAutostart, isEnabled as isAutostartEnabled } from "@tauri-apps/plugin-autostart";
 import * as mock from "./mock";
 import type {
   ActiveGamePreset,
@@ -215,11 +216,24 @@ export const deleteScene = (id: SceneId): Promise<SceneState> =>
   backend("scenes_delete", { id }, () => mock.deleteScene(id));
 
 // ───────────────────────────── Settings (shell) ─────────────────────────────
-/** `settings_get` */
-export const getSettings = (): Promise<Settings> => backend("settings_get", undefined, mock.getSettings);
-/** `settings_set` */
-export const setSettings = (patch: Partial<Settings>): Promise<Settings> =>
-  backend("settings_set", { patch }, () => mock.setSettings(patch));
+/** `settings_get`; the OS registration is authoritative for launch-on-startup. */
+export async function getSettings(): Promise<Settings> {
+  if (!inShell) return call(mock.getSettings);
+  const [settings, launchOnStartup] = await Promise.all([
+    invoke<Settings>("settings_get"),
+    isAutostartEnabled(),
+  ]);
+  return { ...settings, launchOnStartup };
+}
+
+/** `settings_set`; updates the OS autostart registration before persisting that preference. */
+export async function setSettings(patch: Partial<Settings>): Promise<Settings> {
+  if (!inShell) return call(() => mock.setSettings(patch));
+  if (patch.launchOnStartup !== undefined) {
+    await (patch.launchOnStartup ? enableAutostart() : disableAutostart());
+  }
+  return invoke("settings_set", { patch });
+}
 
 /** Conflict-aware global bindings. Save-clip remains capture-owned. */
 export const listHotkeys = (): Promise<HotkeyBinding[]> =>
