@@ -1,11 +1,13 @@
 //! Optional scene bundles for Serra.
 //!
-//! This crate stores which pillars a scene may override, but deliberately does not apply pillar
-//! settings itself. Pillars remain usable without constructing a [`SceneEngine`], and an engine's
-//! default state is disabled and inactive.
+//! This crate stores which pillars a scene may override and an opaque snapshot of each pillar's
+//! settings, but deliberately does not apply pillar settings itself: the shell owns the pillars and
+//! applies a scene transactionally (see [`apply_scene`]). Pillars remain usable without
+//! constructing a [`SceneEngine`], and an engine's default state is disabled and inactive.
 
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use thiserror::Error;
 
 /// Stable scene identifier used by the UI and persistence layer.
@@ -20,7 +22,7 @@ impl SceneId {
 }
 
 /// A standalone Serra pillar that a scene can opt into overriding.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub enum Pillar {
     Sound,
     Clips,
@@ -40,6 +42,10 @@ pub struct Scene {
     pub overrides: Vec<Pillar>,
     pub game_preset_id: Option<String>,
     pub auto_games: Vec<String>,
+    /// Each overridden pillar's saved settings, in a shape only the shell understands. A pillar
+    /// without a snapshot is left as it is when the scene applies (Sound still gets its preset).
+    #[serde(default)]
+    pub snapshots: BTreeMap<Pillar, serde_json::Value>,
 }
 
 /// Complete scene-layer state. When disabled, no scene has authority over any pillar.
@@ -129,8 +135,30 @@ impl SceneEngine {
             overrides: Vec::new(),
             game_preset_id: None,
             auto_games: Vec::new(),
+            snapshots: BTreeMap::new(),
         });
         &self.state
+    }
+
+    pub fn scene(&self, id: &SceneId) -> Option<&Scene> {
+        self.state.scenes.iter().find(|scene| scene.id == *id)
+    }
+
+    /// Saves a pillar's current settings into a scene.
+    pub fn store_snapshot(
+        &mut self,
+        id: &SceneId,
+        pillar: Pillar,
+        snapshot: serde_json::Value,
+    ) -> Result<&SceneState> {
+        let scene = self
+            .state
+            .scenes
+            .iter_mut()
+            .find(|scene| scene.id == *id)
+            .ok_or_else(|| SceneError::UnknownScene(id.0.clone()))?;
+        scene.snapshots.insert(pillar, snapshot);
+        Ok(&self.state)
     }
 
     pub fn update(&mut self, id: &SceneId, patch: ScenePatch) -> Result<&SceneState> {
@@ -225,7 +253,67 @@ fn builtin(id: &str, name: &str, overrides: Vec<Pillar>) -> Scene {
         overrides,
         game_preset_id: None,
         auto_games: Vec::new(),
+        snapshots: BTreeMap::new(),
     }
+}
+
+/// The pillars a scene is applied through. Implemented by the shell over its live pillar state.
+pub trait ScenePillars {
+    /// Reads a pillar's current settings.
+    fn capture(&mut self, pillar: Pillar) -> Result<serde_json::Value>;
+    /// Puts a pillar back to previously captured settings.
+    fn restore(&mut self, pillar: Pillar, snapshot: &serde_json::Value) -> Result<()>;
+    /// Applies a game preset to the Sound pillar.
+    fn apply_game_preset(&mut self, preset_id: &str) -> Result<()>;
+}
+
+/// Applies every pillar a scene overrides, all or nothing: if any step fails, the pillars already
+/// changed are put back to how they were before the scene started applying, in reverse order.
+pub fn apply_scene(scene: &Scene, pillars: &mut impl ScenePillars) -> Result<()> {
+    let mut before = Vec::new();
+    for &pillar in &scene.overrides {
+        let touches = scene.snapshots.contains_key(&pillar)
+            || (pillar == Pillar::Sound && scene.game_preset_id.is_some());
+        if !touches || before.iter().any(|(done, _)| *done == pillar) {
+            continue;
+        }
+        let previous = pillars.capture(pillar)?;
+        before.push((pillar, previous));
+        let result = apply_pillar(scene, pillar, pillars);
+        if let Err(error) = result {
+            let mut failures = Vec::new();
+            for (done, snapshot) in before.iter().rev() {
+                if let Err(rollback) = pillars.restore(*done, snapshot) {
+                    failures.push(format!("{done:?}: {rollback:#}"));
+                }
+            }
+            return Err(if failures.is_empty() {
+                error.context(format!(
+                    "scene \"{}\" could not apply {pillar:?}; nothing was changed",
+                    scene.name
+                ))
+            } else {
+                error.context(format!(
+                    "scene \"{}\" could not apply {pillar:?}, and rolling back failed for {}",
+                    scene.name,
+                    failures.join("; ")
+                ))
+            });
+        }
+    }
+    Ok(())
+}
+
+fn apply_pillar(scene: &Scene, pillar: Pillar, pillars: &mut impl ScenePillars) -> Result<()> {
+    if let Some(snapshot) = scene.snapshots.get(&pillar) {
+        pillars.restore(pillar, snapshot)?;
+    }
+    if pillar == Pillar::Sound {
+        if let Some(preset) = &scene.game_preset_id {
+            pillars.apply_game_preset(preset)?;
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -242,6 +330,7 @@ mod tests {
             overrides: vec![Pillar::Sound, Pillar::Devices],
             game_preset_id: Some("valorant-competitive".to_owned()),
             auto_games: vec!["valorant".to_owned()],
+            snapshots: BTreeMap::from([(Pillar::Devices, json!({ "dpi": 1600 }))]),
         };
         let state = SceneState {
             enabled: true,
@@ -253,6 +342,7 @@ mod tests {
         assert_eq!(value["scenes"][0]["gamePresetId"], "valorant-competitive");
         assert_eq!(value["scenes"][0]["autoGames"], json!(["valorant"]));
         assert_eq!(value["scenes"][0]["overrides"], json!(["Sound", "Devices"]));
+        assert_eq!(value["scenes"][0]["snapshots"]["Devices"]["dpi"], 1600);
         assert_eq!(serde_json::from_value::<SceneState>(value).unwrap(), state);
     }
 
@@ -373,5 +463,102 @@ mod tests {
             .map(|scene| scene.name)
             .collect();
         assert_eq!(names, ["Playing", "In Queue", "Stream/Record", "Desktop"]);
+    }
+
+    /// Records every pillar write and can be told to fail one.
+    #[derive(Default)]
+    struct FakePillars {
+        live: BTreeMap<Pillar, serde_json::Value>,
+        preset: Option<String>,
+        fail_restore: Option<Pillar>,
+        fail_preset: bool,
+    }
+
+    impl ScenePillars for FakePillars {
+        fn capture(&mut self, pillar: Pillar) -> Result<serde_json::Value> {
+            Ok(self.live.get(&pillar).cloned().unwrap_or(json!(null)))
+        }
+        fn restore(&mut self, pillar: Pillar, snapshot: &serde_json::Value) -> Result<()> {
+            if self.fail_restore == Some(pillar) && snapshot != &json!("before") {
+                anyhow::bail!("device unplugged");
+            }
+            self.live.insert(pillar, snapshot.clone());
+            Ok(())
+        }
+        fn apply_game_preset(&mut self, preset_id: &str) -> Result<()> {
+            if self.fail_preset {
+                anyhow::bail!("preset missing");
+            }
+            self.preset = Some(preset_id.to_owned());
+            Ok(())
+        }
+    }
+
+    fn scene_with(overrides: Vec<Pillar>) -> Scene {
+        let mut scene = builtin("test", "Test", overrides);
+        scene.snapshots = BTreeMap::from([
+            (Pillar::Sound, json!("scene")),
+            (Pillar::Clips, json!("scene")),
+            (Pillar::Devices, json!("scene")),
+        ]);
+        scene
+    }
+
+    fn live_before() -> FakePillars {
+        FakePillars {
+            live: BTreeMap::from([
+                (Pillar::Sound, json!("before")),
+                (Pillar::Clips, json!("before")),
+                (Pillar::Devices, json!("before")),
+            ]),
+            ..FakePillars::default()
+        }
+    }
+
+    #[test]
+    fn apply_touches_only_overridden_pillars() {
+        let mut scene = scene_with(vec![Pillar::Sound, Pillar::Devices]);
+        scene.game_preset_id = Some("valorant".into());
+        let mut pillars = live_before();
+        apply_scene(&scene, &mut pillars).unwrap();
+        assert_eq!(pillars.live[&Pillar::Sound], json!("scene"));
+        assert_eq!(pillars.live[&Pillar::Clips], json!("before"));
+        assert_eq!(pillars.live[&Pillar::Devices], json!("scene"));
+        assert_eq!(pillars.preset.as_deref(), Some("valorant"));
+    }
+
+    #[test]
+    fn failure_rolls_back_pillars_already_applied() {
+        let scene = scene_with(vec![Pillar::Sound, Pillar::Clips, Pillar::Devices]);
+        let mut pillars = FakePillars {
+            fail_restore: Some(Pillar::Devices),
+            ..live_before()
+        };
+        let error = apply_scene(&scene, &mut pillars).unwrap_err();
+        assert!(format!("{error:#}").contains("nothing was changed"));
+        for pillar in [Pillar::Sound, Pillar::Clips, Pillar::Devices] {
+            assert_eq!(pillars.live[&pillar], json!("before"), "{pillar:?}");
+        }
+    }
+
+    #[test]
+    fn preset_failure_rolls_back_sound() {
+        let mut scene = scene_with(vec![Pillar::Sound]);
+        scene.game_preset_id = Some("missing".into());
+        let mut pillars = FakePillars {
+            fail_preset: true,
+            ..live_before()
+        };
+        assert!(apply_scene(&scene, &mut pillars).is_err());
+        assert_eq!(pillars.live[&Pillar::Sound], json!("before"));
+    }
+
+    #[test]
+    fn pillars_without_snapshot_are_left_alone() {
+        let mut scene = builtin("bare", "Bare", vec![Pillar::Clips, Pillar::Devices]);
+        scene.snapshots.clear();
+        let mut pillars = live_before();
+        apply_scene(&scene, &mut pillars).unwrap();
+        assert_eq!(pillars.live[&Pillar::Clips], json!("before"));
     }
 }

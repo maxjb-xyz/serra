@@ -109,7 +109,7 @@ impl SettingsShell {
     }
 }
 
-fn save_atomic(path: &Path, settings: &Settings) -> Result<()> {
+pub(crate) fn save_atomic(path: &Path, settings: &impl Serialize) -> Result<()> {
     let parent = path
         .parent()
         .context("settings path has no parent directory")?;

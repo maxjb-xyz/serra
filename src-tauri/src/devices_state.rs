@@ -1,6 +1,6 @@
 //! Peripheral state behind the device IPC commands.
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serra_devices::{Device, DeviceBackend, DeviceId, Lighting};
 use std::collections::{HashMap, HashSet};
 
@@ -43,13 +43,27 @@ impl<T: DeviceBackend + Send> DeviceDriver for T {
 }
 
 /// Writable members of the UI's `Partial<Device>` payload.
-#[derive(Debug, Clone, Default, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DevicePatch {
     pub dpi: Option<u32>,
     pub polling_hz: Option<u32>,
     pub lighting: Option<Lighting>,
     pub sidetone: Option<f32>,
+}
+
+/// The Devices settings a scene saves: each device's writable controls, by stable id.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DevicesScene {
+    pub devices: Vec<SavedDevice>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SavedDevice {
+    pub id: DeviceId,
+    pub controls: DevicePatch,
 }
 
 pub struct DevicesShell {
@@ -138,6 +152,50 @@ impl DevicesShell {
             .entry(id)
             .and_modify(|saved| merge_patch(saved, &patch))
             .or_insert(patch);
+        self.list()
+    }
+
+    /// Reads every connected device's controls. OpenRGB can't report lighting back, so lighting is
+    /// only saved once Serra has set it.
+    pub fn scene_snapshot(&mut self) -> serra_devices::Result<DevicesScene> {
+        let devices = self.list()?;
+        Ok(DevicesScene {
+            devices: devices
+                .into_iter()
+                .map(|device| {
+                    let remembered = self.remembered.get(&device.id);
+                    let lighting = if device.protocol == serra_devices::Protocol::OpenRgb {
+                        remembered.and_then(|patch| patch.lighting.clone())
+                    } else {
+                        device.lighting
+                    };
+                    SavedDevice {
+                        controls: DevicePatch {
+                            dpi: device.dpi,
+                            polling_hz: device.polling_hz,
+                            lighting,
+                            sidetone: device.sidetone,
+                        },
+                        id: device.id,
+                    }
+                })
+                .collect(),
+        })
+    }
+
+    /// Applies saved controls to the devices that are connected now. Devices that aren't are
+    /// remembered and get the controls when they reconnect.
+    pub fn restore_scene(&mut self, scene: &DevicesScene) -> serra_devices::Result<Vec<Device>> {
+        self.list()?;
+        for saved in &scene.devices {
+            if self.present.contains(&saved.id) {
+                self.apply_patch(&saved.id, &saved.controls)?;
+            }
+            self.remembered
+                .entry(saved.id.clone())
+                .and_modify(|current| merge_patch(current, &saved.controls))
+                .or_insert_with(|| saved.controls.clone());
+        }
         self.list()
     }
 
@@ -327,5 +385,39 @@ mod tests {
         ) -> serra_devices::Result<()> {
             Ok(())
         }
+    }
+
+    #[test]
+    fn scene_snapshot_restores_controls() {
+        let mut shell = DevicesShell::new(serra_devices::MockDeviceBackend::default());
+        let mouse = DeviceId::new("mock-mouse");
+        shell
+            .update(
+                mouse.clone(),
+                DevicePatch {
+                    dpi: Some(3_200),
+                    ..DevicePatch::default()
+                },
+            )
+            .unwrap();
+        let saved = shell.scene_snapshot().unwrap();
+        let value = serde_json::to_value(&saved).unwrap();
+        let saved: DevicesScene = serde_json::from_value(value).unwrap();
+        shell
+            .update(
+                mouse.clone(),
+                DevicePatch {
+                    dpi: Some(800),
+                    ..DevicePatch::default()
+                },
+            )
+            .unwrap();
+        let devices = shell.restore_scene(&saved).unwrap();
+        let dpi = devices
+            .iter()
+            .find(|device| device.id == mouse)
+            .unwrap()
+            .dpi;
+        assert_eq!(dpi, Some(3_200));
     }
 }

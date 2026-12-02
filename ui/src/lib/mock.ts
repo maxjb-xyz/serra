@@ -20,6 +20,7 @@ import type {
   MixerState,
   SceneState,
   Settings,
+  EngineStatus,
 } from "./types";
 import { CHANNELS, EQ_BANDS_HZ } from "./types";
 
@@ -271,8 +272,8 @@ const scenes: SceneState = {
   active: "playing",
   scenes: [
     { id: "playing", name: "Playing", builtin: true, overrides: ["Sound", "Devices"], gamePresetId: null, autoGames: ["valorant", "cs2", "apex"] },
-    { id: "queue", name: "In Queue", builtin: true, overrides: ["Sound"], gamePresetId: null, autoGames: [] },
-    { id: "stream", name: "Stream / Record", builtin: true, overrides: ["Sound", "Clips"], gamePresetId: null, autoGames: [] },
+    { id: "in-queue", name: "In Queue", builtin: true, overrides: ["Sound"], gamePresetId: null, autoGames: [] },
+    { id: "stream-record", name: "Stream/Record", builtin: true, overrides: ["Sound", "Clips"], gamePresetId: null, autoGames: [] },
     { id: "desktop", name: "Desktop", builtin: true, overrides: ["Sound", "Devices"], gamePresetId: null, autoGames: [] },
   ],
 };
@@ -468,11 +469,33 @@ export function createScene(name: string) {
   emit("scene-changed", scenes);
   return clone(scenes);
 }
+export function captureScene(id: string) {
+  scenes.scenes = scenes.scenes.map((s) =>
+    s.id === id ? { ...s, snapshots: Object.fromEntries(s.overrides.map((pillar) => [pillar, {}])) } : s,
+  );
+  emit("scene-changed", scenes);
+  return clone(scenes);
+}
 export function deleteScene(id: string) {
   scenes.scenes = scenes.scenes.filter((s) => s.id !== id || s.builtin);
   if (scenes.active === id) scenes.active = null;
   emit("scene-changed", scenes);
   return clone(scenes);
+}
+
+// ───────────────────────────── audio engine setup ─────────────────────────────
+
+const engine: EngineStatus = {
+  available: true,
+  devices: [
+    { id: "{0.0.0}.{headset}", name: "Headphones (Razer BlackShark V2)", enabled: true, enhancementsOff: false },
+    { id: "{0.0.0}.{speakers}", name: "Speakers (Realtek Audio)", enabled: false, enhancementsOff: false },
+  ],
+};
+export const getEngineStatus = () => clone(engine);
+export function enableEngine() {
+  engine.devices = engine.devices.map((device) => ({ ...device, enabled: true }));
+  return clone(engine);
 }
 
 // ───────────────────────────── settings ─────────────────────────────

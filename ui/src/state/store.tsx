@@ -79,6 +79,7 @@ interface Store extends Data {
   updateScene: (id: string, patch: Partial<Scene>) => void;
   createScene: (name: string) => void;
   deleteScene: (id: string) => void;
+  captureScene: (id: string) => void;
   setSettings: (patch: Partial<Settings>) => void;
   setMinimized: (v: boolean) => void;
   setDevPanel: (v: boolean) => void;
@@ -267,6 +268,7 @@ export function StoreProvider({ children, fallback }: { children: ReactNode; fal
       },
       createScene: (name) => void api.createScene(name).catch(report),
       deleteScene: (id) => void api.deleteScene(id).catch(report),
+      captureScene: (id) => void api.captureScene(id).catch(report),
 
       setSettings: (p) => {
         patch((d) => ({ settings: { ...d.settings, ...p } }));
