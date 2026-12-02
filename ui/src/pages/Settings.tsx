@@ -4,7 +4,7 @@ import { PageTitle } from "../components/AppShell";
 import { Panel, Segmented, Toggle } from "../components/ui";
 import { ACCENT_SWATCHES, isValidHex, loadAccent, saveAccent, saveBackgroundDensity } from "../theme/accent";
 import { useStore } from "../state/store";
-import { enableEngine, getEngineStatus, listHotkeys, setBuffer, setHotkey, subscribe, type EngineStatus, type HotkeyBinding } from "../lib/api";
+import { checkForUpdate, enableEngine, getEngineStatus, installUpdate, type UpdateInfo, listHotkeys, setBuffer, setHotkey, subscribe, type EngineStatus, type HotkeyBinding } from "../lib/api";
 
 const BACKGROUNDS = ["Off", "Subtle", "Normal", "Bold"] as const;
 const DENSITY: Record<(typeof BACKGROUNDS)[number], number> = { Off: 0, Subtle: 0.4, Normal: 0.75, Bold: 1 };
@@ -25,7 +25,7 @@ export function SettingsPage() {
     <Panel title="General"><div className="divide-y divide-white/6 px-5"><Setting label="Start with Windows" hint="Launch Serra when you sign in"><Toggle checked={store.settings.launchOnStartup} onChange={(launchOnStartup) => store.setSettings({ launchOnStartup })} label="Start with Windows" /></Setting><Setting label="Apply game presets automatically" hint="Switch audio when Serra detects a supported game"><Toggle checked={store.settings.autoApplyGamePresets} onChange={(autoApplyGamePresets) => store.setSettings({ autoApplyGamePresets })} label="Apply game presets automatically" /></Setting><Setting label="Minimize to tray" hint="Keep Serra running quietly while you play"><Toggle checked={store.settings.minimizeToTrayInGame} onChange={(minimizeToTrayInGame) => store.setSettings({ minimizeToTrayInGame })} label="Minimize to tray" /></Setting><Setting label="Clip-saved toast" hint="Show a confirmation after saving a clip"><Toggle checked={store.settings.showTrayPill} onChange={(showTrayPill) => store.setSettings({ showTrayPill })} label="Clip-saved toast" /></Setting></div></Panel>
     <Panel title="Hotkeys"><div className="divide-y divide-white/6 px-5"><Hotkey label="Save replay clip" value={store.buffer.hotkey} onChange={async (combo) => { await setBuffer({ hotkey: combo }); }} /><Hotkey label="Toggle Game mute" value={hotkeys.find((item) => item.id === "toggle-mute")?.combo ?? "Loading…"} onChange={async (combo) => setHotkeys(await setHotkey("toggle-mute", combo))} /><Hotkey label="Switch scene" value={hotkeys.find((item) => item.id === "switch-scene")?.combo ?? "Loading…"} onChange={async (combo) => setHotkeys(await setHotkey("switch-scene", combo))} /></div></Panel>
     <EnginePanel />
-    <Panel title="About"><div className="p-5"><div className="font-semibold">Serra 0.1.0</div><div className="mt-1 text-xs text-fg-muted">GPL-2.0-or-later</div></div></Panel>
+    <AboutPanel />
   </div></>;
 }
 function Setting({ label, hint, children }: { label: string; hint: string; children: React.ReactNode }) { return <div className="flex min-h-16 items-center gap-5 py-3"><div className="min-w-0 flex-1"><div className="font-medium">{label}</div><div className="text-xs text-fg-muted">{hint}</div></div>{children}</div>; }
@@ -49,5 +49,24 @@ function EnginePanel() {
     <div className="flex items-center gap-5"><div className="min-w-0 flex-1"><div className="font-medium">{missing ? `${missing} output ${missing === 1 ? "device doesn't" : "devices don't"} have Serra's audio engine yet` : "Running on every output device"}</div><div className="text-xs text-fg-muted">The engine applies per-app EQ inside Windows' own audio path, with no added latency. Turning it on asks for admin rights once and briefly restarts Windows Audio.</div></div>{missing > 0 && <button type="button" disabled={busy} onClick={enable} className="rounded-lg border border-accent-line bg-accent-soft px-3 py-2 text-xs text-accent focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-50">{busy ? "Waiting for Windows…" : "Turn on"}</button>}</div>
     <ul className="m-0 grid list-none gap-1 p-0 font-mono text-xs">{status.devices.map((device) => <li key={device.id} className="flex gap-3"><span className={device.enabled ? "text-accent" : "text-fg-subtle"}>{device.enabled ? "[on ]" : "[off]"}</span><span className="flex-1 truncate">{device.name}</span>{device.enhancementsOff && <span className="text-fg-muted">audio enhancements are off in Windows, so effects are skipped</span>}</li>)}</ul>
     {error && <div className="text-xs text-danger">{error}</div>}
+  </div></Panel>;
+}
+function AboutPanel() {
+  const [state, setState] = useState<"idle" | "checking" | "current" | "installing">("idle");
+  const [update, setUpdate] = useState<UpdateInfo | null>(null);
+  const [error, setError] = useState<string>();
+  const check = async () => {
+    setState("checking");
+    setError(undefined);
+    try { const found = await checkForUpdate(); setUpdate(found); setState(found ? "idle" : "current"); } catch (e) { setError(String(e)); setState("idle"); }
+  };
+  const install = async () => {
+    setState("installing");
+    setError(undefined);
+    try { await installUpdate(); } catch (e) { setError(String(e)); setState("idle"); }
+  };
+  const button = "rounded-lg border border-accent-line bg-accent-soft px-3 py-2 text-xs text-accent focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-50";
+  return <Panel title="About"><div className="flex items-center gap-5 p-5"><div className="min-w-0 flex-1"><div className="font-semibold">Serra 0.1.0</div><div className="mt-1 text-xs text-fg-muted">{update ? `Serra ${update.version} is available.` : state === "current" ? "You're on the latest version." : "GPL-2.0-or-later"}</div>{error && <div className="mt-1 text-xs text-danger">{error}</div>}</div>
+    {update ? <button type="button" className={button} disabled={state === "installing"} onClick={install}>{state === "installing" ? "Installing…" : `Install ${update.version}`}</button> : <button type="button" className={button} disabled={state === "checking"} onClick={check}>{state === "checking" ? "Checking…" : "Check for updates"}</button>}
   </div></Panel>;
 }

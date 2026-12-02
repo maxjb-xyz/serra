@@ -69,4 +69,4 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for how to propose a device, a preset, or
 
 ## License
 
-[GPL-2.0-or-later](LICENSE). This lets Serra link `libobs` (replay buffer/encoders) and the OpenRGB SDK directly, matching how OBS itself is licensed. Serra does **not** bundle VB-Audio Cable or Voicemeeter — those remain user-provided, their redistribution terms are separate.
+[GPL-2.0-or-later](LICENSE). This lets Serra link `libobs` (replay buffer/encoders) and the OpenRGB SDK directly, matching how OBS itself is licensed. The Windows installer bundles [OpenRGB](https://codeberg.org/OpenRGB/OpenRGB) (GPL-2.0) for RGB lighting; its source location ships next to it in `openrgb/SOURCE.txt`. Serra does **not** bundle VB-Audio Cable or Voicemeeter — those remain user-provided, their redistribution terms are separate.

@@ -625,6 +625,55 @@ pub async fn engine_enable(app: AppHandle) -> CmdResult<crate::engine_setup::Eng
     .map_err(err)
 }
 
+// ───────────────────────────── updates ─────────────────────────────
+
+/// Release builds embed the updater's public key (see .github/workflows/release.yml). Dev builds
+/// don't, so they never offer an update they couldn't verify.
+const UPDATER_PUBKEY: Option<&str> = option_env!("SERRA_UPDATER_PUBKEY");
+
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateInfo {
+    pub version: String,
+    pub notes: Option<String>,
+}
+
+async fn find_update(app: &AppHandle) -> Result<Option<tauri_plugin_updater::Update>, String> {
+    use tauri_plugin_updater::UpdaterExt;
+    let Some(pubkey) = UPDATER_PUBKEY.filter(|key| !key.is_empty()) else {
+        return Err("updates aren't set up in this build".into());
+    };
+    app.updater_builder()
+        .pubkey(pubkey)
+        .build()
+        .map_err(|error| error.to_string())?
+        .check()
+        .await
+        .map_err(|error| error.to_string())
+}
+
+/// Looks for a newer signed release on GitHub.
+#[tauri::command]
+pub async fn updates_check(app: AppHandle) -> CmdResult<Option<UpdateInfo>> {
+    Ok(find_update(&app).await?.map(|update| UpdateInfo {
+        version: update.version.clone(),
+        notes: update.body.clone(),
+    }))
+}
+
+/// Downloads, verifies and installs the newer release, then restarts Serra.
+#[tauri::command]
+pub async fn updates_install(app: AppHandle) -> CmdResult<()> {
+    let update = find_update(&app)
+        .await?
+        .ok_or_else(|| "Serra is up to date".to_owned())?;
+    update
+        .download_and_install(|_, _| {}, || {})
+        .await
+        .map_err(|error| error.to_string())?;
+    app.restart()
+}
+
 // ───────────────────────────── settings ─────────────────────────────
 
 #[tauri::command]

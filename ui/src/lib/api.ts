@@ -269,6 +269,17 @@ export const getEngineStatus = (): Promise<EngineStatus> => backend("engine_stat
 /** `engine_enable` — turn the engine on for devices without it (Windows shows an admin prompt). */
 export const enableEngine = (): Promise<EngineStatus> => backend("engine_enable", undefined, mock.enableEngine, 900);
 
+// ───────────────────────────── Updates (shell) ─────────────────────────────
+
+export interface UpdateInfo {
+  version: string;
+  notes: string | null;
+}
+/** `updates_check` — a newer signed release, or null when up to date. */
+export const checkForUpdate = (): Promise<UpdateInfo | null> => backend("updates_check", undefined, () => null, 600);
+/** `updates_install` — download, verify, install and restart. */
+export const installUpdate = (): Promise<void> => backend("updates_install", undefined, () => undefined, 900);
+
 // ───────────────────────────── Events ─────────────────────────────
 
 /** Events the Rust shell emits today. The rest still come from the mock. */

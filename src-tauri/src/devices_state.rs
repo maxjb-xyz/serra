@@ -72,6 +72,10 @@ pub struct DevicesShell {
     present: HashSet<DeviceId>,
     #[cfg(windows)]
     open_rgb: Option<serra_devices::OpenRgbClient>,
+    /// When to try reaching the OpenRGB server again. Serra starts its bundled copy at launch and
+    /// the server takes a few seconds to come up, and it may be restarted later.
+    #[cfg(windows)]
+    open_rgb_retry: std::time::Instant,
 }
 
 impl DevicesShell {
@@ -83,7 +87,21 @@ impl DevicesShell {
             #[cfg(windows)]
             open_rgb: serra_devices::OpenRgbClient::connect(serra_devices::DEFAULT_OPENRGB_ADDRESS)
                 .ok(),
+            #[cfg(windows)]
+            open_rgb_retry: std::time::Instant::now(),
         }
+    }
+
+    /// Connects to OpenRGB if we aren't connected, at most every few seconds.
+    #[cfg(windows)]
+    fn ensure_open_rgb(&mut self) {
+        let now = std::time::Instant::now();
+        if self.open_rgb.is_some() || now < self.open_rgb_retry {
+            return;
+        }
+        self.open_rgb_retry = now + std::time::Duration::from_secs(5);
+        self.open_rgb =
+            serra_devices::OpenRgbClient::connect(serra_devices::DEFAULT_OPENRGB_ADDRESS).ok();
     }
 
     pub fn subscribe(
@@ -96,32 +114,44 @@ impl DevicesShell {
     pub fn list(&mut self) -> serra_devices::Result<Vec<Device>> {
         let mut devices = self.driver.list_devices()?;
         #[cfg(windows)]
-        if let Some(client) = &mut self.open_rgb {
-            devices.extend(
-                client
-                    .enumerate_controllers()?
-                    .into_iter()
-                    .map(|controller| Device {
-                        id: DeviceId::new(format!("openrgb:{}", controller.id)),
-                        name: controller.name,
-                        vendor: controller.vendor,
-                        kind: open_rgb_kind(controller.device_type),
-                        connection: serra_devices::Connection::Wired,
-                        battery: None,
-                        charging: false,
-                        protocol: serra_devices::Protocol::OpenRgb,
-                        dpi: None,
-                        dpi_stages: None,
-                        polling_rates: None,
-                        polling_hz: None,
-                        sidetone: None,
-                        lighting: Some(Lighting {
-                            enabled: true,
-                            brightness: 1.0,
-                            effect: serra_devices::LightingEffect::Static,
-                        }),
-                    }),
-            );
+        self.ensure_open_rgb();
+        #[cfg(windows)]
+        let controllers = match self
+            .open_rgb
+            .as_mut()
+            .map(|client| client.enumerate_controllers())
+        {
+            Some(Ok(controllers)) => controllers,
+            Some(Err(error)) => {
+                // The server went away; keep the other devices and reconnect later.
+                tracing::warn!("OpenRGB disconnected: {error}");
+                self.open_rgb = None;
+                Vec::new()
+            }
+            None => Vec::new(),
+        };
+        #[cfg(windows)]
+        {
+            devices.extend(controllers.into_iter().map(|controller| Device {
+                id: DeviceId::new(format!("openrgb:{}", controller.id)),
+                name: controller.name,
+                vendor: controller.vendor,
+                kind: open_rgb_kind(controller.device_type),
+                connection: serra_devices::Connection::Wired,
+                battery: None,
+                charging: false,
+                protocol: serra_devices::Protocol::OpenRgb,
+                dpi: None,
+                dpi_stages: None,
+                polling_rates: None,
+                polling_hz: None,
+                sidetone: None,
+                lighting: Some(Lighting {
+                    enabled: true,
+                    brightness: 1.0,
+                    effect: serra_devices::LightingEffect::Static,
+                }),
+            }));
         }
         devices.sort_by(|left, right| left.id.0.cmp(&right.id.0));
         self.present = devices.iter().map(|device| device.id.clone()).collect();

@@ -1,0 +1,9 @@
+{
+  "bundle": {
+    "resources": {
+      "target/phonon.dll": "",
+      "target/engine/": "engine/",
+      "target/openrgb/": "openrgb/"
+    }
+  }
+}

@@ -12,6 +12,7 @@ mod engine;
 mod engine_setup;
 mod hotkeys_state;
 mod logging;
+mod openrgb_server;
 mod scenes_state;
 mod settings_state;
 mod state;
@@ -98,8 +99,10 @@ mod app {
                 tauri_plugin_autostart::MacosLauncher::LaunchAgent,
                 None,
             ))
+            .plugin(tauri_plugin_updater::Builder::new().build())
             .manage(MeterStreams::default())
             .manage(PerformanceState::default())
+            .manage(crate::openrgb_server::OpenRgbServer::default())
             .setup(|app| {
                 match crate::logging::init(&app.path().app_log_dir()?) {
                     Ok(guard) => {
@@ -119,7 +122,19 @@ mod app {
                 app.manage(Mutex::new(CaptureShell::new(make_capture_backend())));
                 #[cfg(windows)]
                 app.manage(Mutex::new(CaptureShell::new(make_capture_backend(app)?)));
+                app.state::<crate::openrgb_server::OpenRgbServer>().start(
+                    &crate::openrgb_server::bundled_exe(&app.path().resource_dir()?),
+                );
                 let (peripheral_tx, peripheral_rx) = mpsc::channel();
+                // The bundled OpenRGB server needs a few seconds to come up; refresh the device
+                // list then so RGB keyboards appear without the user doing anything.
+                let openrgb_tx = peripheral_tx.clone();
+                std::thread::spawn(move || {
+                    for delay in [4, 8] {
+                        std::thread::sleep(Duration::from_secs(delay));
+                        let _ = openrgb_tx.send(serra_devices::DeviceId::new("openrgb"));
+                    }
+                });
                 let mut devices = DevicesShell::new(make_devices_backend()?);
                 devices.subscribe(move |id| {
                     let _ = peripheral_tx.send(id);
@@ -218,14 +233,21 @@ mod app {
                 commands::scenes_capture,
                 commands::engine_status,
                 commands::engine_enable,
+                commands::updates_check,
+                commands::updates_install,
                 commands::settings_get,
                 commands::settings_set,
                 commands::hotkeys_list,
                 commands::hotkeys_set,
                 crate::performance::performance_configure,
             ])
-            .run(tauri::generate_context!())
-            .expect("error while running Serra");
+            .build(tauri::generate_context!())
+            .expect("error while building Serra")
+            .run(|app, event| {
+                if let tauri::RunEvent::Exit = event {
+                    app.state::<crate::openrgb_server::OpenRgbServer>().stop();
+                }
+            });
     }
 
     /// Re-enumerates endpoints after device add/remove/default changes and emits
