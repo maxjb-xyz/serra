@@ -4,7 +4,7 @@ Windows-first gamer console for **sound**, **clips**, and **peripherals** — on
 
 Each pillar (Sound, Clips, Devices) works entirely on its own. Optional **Game Scenes** can bundle any subset of them per game. Free, ad-free, no account. Built in public. Rust + Tauri. Linux support later.
 
-> **Status: early build.** See [docs/ROADMAP.md](docs/ROADMAP.md) for the milestone plan and what's implemented today.
+> **Status: early build.** Per-app volume channels, game detection, hotkeys and the clip library work today; EQ, real clip encoding and device controls are in progress. See [docs/ROADMAP.md](docs/ROADMAP.md) for exactly what works.
 
 ## Why
 
@@ -13,7 +13,7 @@ Most PC gamers run 3-5 vendor utilities simultaneously just to mix audio, save a
 ## Pillars
 
 - **Sound** — 5-channel mixer (Game/Chat/Media/Mic/Aux), per-channel EQ, mic chain (gain/gate/noise suppression/limiter), spatial audio (Windows Sonic + open HRTF), per-game audio presets (Sonar-style), live meters.
-- **Clips** — rolling replay buffer, global hotkey, local library, real uncompressed AVI software fallback. GPU encoding (NVENC/AMF/QSV) and MP4/WebM transcoding are planned, not falsely claimed as complete.
+- **Clips** — rolling replay buffer of your screen with system audio, hardware H.264 (NVENC/AMF/Quick Sync) saved as MP4 on a global hotkey, plus a local library.
 - **Devices** — mice/keyboards/headsets: DPI, polling, lighting (OpenRGB), macros/keybinds, battery status where reported.
 - **Game Scenes** *(opt-in)* — named bundles that can override any subset of the three pillars, auto-applied on game detection or switched by hand.
 

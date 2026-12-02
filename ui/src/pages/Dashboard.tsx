@@ -23,7 +23,7 @@ export function Dashboard() {
   const applied = store.mixer.appliedPreset?.kind === "General" ? store.mixer.appliedPreset.preset : null;
   return <>
     <PageTitle>Home</PageTitle>
-    <Panel title="Mixer" action={<div className="flex items-center gap-3"><Segmented options={PRESETS} value={applied} onChange={store.applyGeneralPreset} label="Audio preset" /><More to="/sound">Full mixer</More></div>}>
+    <Panel title="Mixer" action={<div className="flex items-center gap-3">{store.mixer.capabilities.eq && <Segmented options={PRESETS} value={applied} onChange={store.applyGeneralPreset} label="Audio preset" />}<More to="/sound">Full mixer</More></div>}>
       <div className="grid grid-cols-5">
         {CHANNELS.map((id, index) => <MiniStrip key={id} id={id} index={index} />)}
       </div>

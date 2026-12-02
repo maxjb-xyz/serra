@@ -7,8 +7,9 @@ use std::path::{Path, PathBuf};
 use thiserror::Error;
 
 const SIDECAR_SUFFIX: &str = ".serra.json";
-#[cfg(any(windows, test))]
-mod avi;
+pub mod media;
+#[cfg(windows)]
+mod windows_encode;
 
 #[derive(Debug, Error)]
 pub enum CaptureError {

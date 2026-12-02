@@ -8,9 +8,9 @@
 //! shape won't change when they do.
 
 use crate::dto::{
-    self, graphic_to_preset, preset_to_graphic, AppliedPreset, AudioEndpoint, Channel,
-    ChannelState, EqProfile, Flow, GamePreset, GeneralPreset, MicChain, MicChainPatch, MixerState,
-    MonitorMix, MonitorPatch, SpatialMode, ALL_CHANNELS,
+    self, graphic_to_preset, preset_to_graphic, AppliedPreset, AudioCapabilities, AudioEndpoint,
+    Channel, ChannelState, EqProfile, Flow, GamePreset, GeneralPreset, MicChain, MicChainPatch,
+    MixerState, MonitorMix, MonitorPatch, SpatialMode, ALL_CHANNELS,
 };
 use crate::engine::AudioEngine;
 use anyhow::{anyhow, bail, Result};
@@ -84,6 +84,7 @@ impl AudioShell {
                     .collect(),
             },
             applied_preset: self.stopgaps.applied.clone(),
+            capabilities: AudioCapabilities::current(),
         }
     }
 
@@ -217,14 +218,14 @@ impl AudioShell {
         self.stopgaps.mic.clone()
     }
 
-    /// The headphone monitor mix lives in `serra_audio::MixerState::headphone_monitor`. The WASAPI
-    /// backend doesn't render it yet (it needs virtual endpoints, milestone 6), so monitor edits are
-    /// stored without being pushed — pushing would re-apply every channel's endpoint volume.
+    /// The Game/Chat balance ("ChatMix") lives in `serra_audio::MixerState::headphone_monitor`.
+    /// Backends multiply each output channel's level by its send, so the balance is real today
+    /// through per-app session volumes.
     pub fn set_monitor(&mut self, patch: MonitorPatch) -> Result<MonitorMix> {
         if patch.endpoint.as_deref() == Some("") {
             bail!("monitor endpoint id must not be empty");
         }
-        self.commit(false, |s| {
+        self.commit(true, |s| {
             for (channel, send) in patch.sends.into_iter().flatten() {
                 s.headphone_monitor.entry(channel.into()).or_default().level = send;
             }
@@ -543,7 +544,7 @@ mod tests {
     }
 
     #[test]
-    fn monitor_is_stored_but_not_pushed() {
+    fn chat_mix_sends_are_stored_and_pushed() {
         let (mut shell, applied) = shell(false);
         let monitor = shell
             .set_monitor(MonitorPatch {
@@ -554,7 +555,11 @@ mod tests {
         assert_eq!(monitor.endpoint, "out-speakers");
         assert_eq!(monitor.sends[&Channel::Media], 0.3);
         assert_eq!(monitor.sends[&Channel::Game], 1.0);
-        assert!(applied.lock().unwrap().is_empty());
+        let applied = applied.lock().unwrap();
+        assert_eq!(applied.len(), 1);
+        assert!((applied[0].effective_level(serra_audio::Channel::Media) - 0.3).abs() < 1e-6);
+        assert!(shell.snapshot().capabilities.chat_mix);
+        assert!(!shell.snapshot().capabilities.eq);
     }
 
     #[test]

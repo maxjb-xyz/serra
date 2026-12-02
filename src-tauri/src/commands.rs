@@ -75,14 +75,14 @@ fn lock_settings<'a>(
 
 fn emit_event<T: serde::Serialize + Clone>(app: &AppHandle, name: &str, payload: &T) {
     if let Err(error) = app.emit(name, payload) {
-        eprintln!("serra: failed to emit {name}: {error}");
+        tracing::warn!("failed to emit {name}: {error}");
     }
 }
 
 /// Emits `mixer-changed` so every view picks up a mix change it didn't initiate.
 fn emit_mixer_changed(app: &AppHandle, state: &MixerState) {
     if let Err(error) = app.emit("mixer-changed", state) {
-        eprintln!("serra: failed to emit mixer-changed: {error}");
+        tracing::warn!("failed to emit mixer-changed: {error}");
     }
 }
 
@@ -373,37 +373,6 @@ pub fn capture_get_buffer(shell: State<'_, CaptureState>) -> CmdResult<serra_cap
     Ok(lock_capture(&shell)?.buffer_state())
 }
 
-#[cfg(windows)]
-async fn choose_capture_source(app: &AppHandle) -> CmdResult<serra_capture::CaptureSource> {
-    use anyhow::Context;
-    use windows::core::Interface;
-    use windows::Graphics::Capture::GraphicsCapturePicker;
-    use windows::Win32::Foundation::HWND;
-    use windows::Win32::UI::Shell::IInitializeWithWindow;
-
-    let window = app
-        .get_webview_window(crate::tray::MAIN_WINDOW)
-        .context("main window is unavailable for the capture picker")
-        .map_err(err)?;
-    let native = window.hwnd().map_err(anyhow::Error::from).map_err(err)?;
-    let picker = GraphicsCapturePicker::new()
-        .map_err(anyhow::Error::from)
-        .map_err(err)?;
-    let initialize: IInitializeWithWindow =
-        picker.cast().map_err(anyhow::Error::from).map_err(err)?;
-    unsafe { initialize.Initialize(HWND(native.0)) }
-        .map_err(anyhow::Error::from)
-        .map_err(err)?;
-    let item = picker
-        .PickSingleItemAsync()
-        .map_err(anyhow::Error::from)
-        .map_err(err)?
-        .get()
-        .context("capture source selection was canceled")
-        .map_err(err)?;
-    Ok(serra_capture::CaptureSource(item))
-}
-
 #[tauri::command]
 pub async fn capture_set_buffer(
     app: AppHandle,
@@ -416,13 +385,6 @@ pub async fn capture_set_buffer(
             .lock()
             .map_err(|_| "hotkey state is poisoned".to_owned())?
             .set_clip(combo.clone())
-            .map_err(err)?;
-    }
-    #[cfg(windows)]
-    if patch.armed == Some(true) && !lock_capture(&shell)?.capture_source_configured() {
-        let source = choose_capture_source(&app).await?;
-        lock_capture(&shell)?
-            .set_capture_source(source)
             .map_err(err)?;
     }
     let state = lock_capture(&shell)?.set_buffer(patch).map_err(err)?;

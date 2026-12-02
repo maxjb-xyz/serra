@@ -236,6 +236,34 @@ pub struct MixerState {
     pub mic: MicChain,
     pub monitor: MonitorMix,
     pub applied_preset: Option<AppliedPreset>,
+    pub capabilities: AudioCapabilities,
+}
+
+/// Which Sound features the running backend actually applies to audio. The UI hides or disables
+/// controls whose capability is `false`, so nothing is shown as working when it isn't.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AudioCapabilities {
+    /// Per-channel EQ (and the EQ-only general/per-game presets) is processed.
+    pub eq: bool,
+    /// Virtual surround is rendered.
+    pub spatial: bool,
+    /// Mic chain (noise suppression, gate, limiter) is processed.
+    pub mic_chain: bool,
+    /// The Game/Chat balance scales per-app session volumes.
+    pub chat_mix: bool,
+}
+
+impl AudioCapabilities {
+    /// Today's backend: per-app session volumes are real; DSP lands with Serra's APO (Phase 2).
+    pub const fn current() -> Self {
+        Self {
+            eq: false,
+            spatial: false,
+            mic_chain: false,
+            chat_mix: true,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
