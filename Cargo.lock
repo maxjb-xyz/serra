@@ -3084,6 +3084,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "serra-apo"
+version = "0.1.0"
+dependencies = [
+ "serra-dsp",
+ "windows 0.58.0",
+ "windows-core 0.58.0",
+]
+
+[[package]]
 name = "serra-audio"
 version = "0.1.0"
 dependencies = [
@@ -3091,7 +3100,9 @@ dependencies = [
  "audionimbus",
  "serde",
  "serde_json",
+ "serra-dsp",
  "thiserror 1.0.69",
+ "tracing",
  "windows 0.58.0",
  "windows-core 0.58.0",
 ]

@@ -1,6 +1,8 @@
+use super::engine_bridge::EngineBridge;
 use super::sessions::{apply_channel_volumes, read_channel_peaks};
 use super::{AudioBackend, DeviceChange, DeviceChangeCallback};
-use crate::{Channel, ChannelState, DeviceId, DeviceInfo, Direction, MixerState};
+use crate::eq_params::strip_params_for;
+use crate::{Channel, ChannelState, DeviceId, DeviceInfo, Direction, EqPreset, MixerState};
 use anyhow::{Context, Result};
 use std::collections::HashMap;
 use windows::core::{implement, PCWSTR, PWSTR};
@@ -80,6 +82,7 @@ pub struct WasapiBackend {
     current_state: MixerState,
     last_applied_mic: Option<ChannelState>,
     game_target: Option<u32>,
+    engine: EngineBridge,
 }
 
 impl std::fmt::Debug for WasapiBackend {
@@ -104,6 +107,7 @@ impl WasapiBackend {
                 current_state: MixerState::default(),
                 last_applied_mic: None,
                 game_target: None,
+                engine: EngineBridge::spawn(),
             })
         }
     }
@@ -258,6 +262,7 @@ impl AudioBackend for WasapiBackend {
 
     fn set_game_target(&mut self, pid: Option<u32>) -> Result<()> {
         self.game_target = pid;
+        self.engine.set_game_pid(pid);
         let state = self.current_state.clone();
         self.apply_mixer_state(&state)
     }
@@ -300,6 +305,19 @@ impl AudioBackend for WasapiBackend {
         }
         self.notification_client = Some(client);
         Ok(())
+    }
+
+    fn apply_channel_eq(&mut self, eq: &HashMap<Channel, EqPreset>) -> Result<()> {
+        self.engine.set_eq(
+            eq.iter()
+                .map(|(channel, preset)| (*channel, strip_params_for(Some(preset))))
+                .collect(),
+        );
+        Ok(())
+    }
+
+    fn dsp_active(&self) -> bool {
+        self.engine.is_active()
     }
 }
 

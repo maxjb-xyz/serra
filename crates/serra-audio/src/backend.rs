@@ -1,4 +1,4 @@
-use crate::{Channel, DeviceId, DeviceInfo, MixerState};
+use crate::{Channel, DeviceId, DeviceInfo, EqPreset, MixerState};
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -20,6 +20,16 @@ pub trait AudioBackend {
     fn set_game_target(&mut self, pid: Option<u32>) -> Result<()>;
     fn read_meters(&self) -> Result<HashMap<Channel, f32>>;
     fn rebind_on_device_change(&mut self, callback: DeviceChangeCallback) -> Result<()>;
+
+    /// Hands the per-channel EQ to Serra's audio engine. Backends without one ignore it.
+    fn apply_channel_eq(&mut self, _eq: &HashMap<Channel, EqPreset>) -> Result<()> {
+        Ok(())
+    }
+
+    /// Whether Serra's audio engine (the APO) is running, so EQ is really applied.
+    fn dsp_active(&self) -> bool {
+        false
+    }
 }
 
 #[cfg(not(windows))]
@@ -144,6 +154,8 @@ mod mock {
 #[cfg(not(windows))]
 pub use mock::MockBackend;
 
+#[cfg(windows)]
+mod engine_bridge;
 #[cfg(windows)]
 mod sessions;
 #[cfg(windows)]

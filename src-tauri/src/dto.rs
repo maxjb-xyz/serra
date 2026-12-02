@@ -255,10 +255,11 @@ pub struct AudioCapabilities {
 }
 
 impl AudioCapabilities {
-    /// Today's backend: per-app session volumes are real; DSP lands with Serra's APO (Phase 2).
-    pub const fn current() -> Self {
+    /// Per-app session volumes are always real. EQ is real once Serra's audio engine (the APO)
+    /// is running; spatial audio and the mic chain are later phases.
+    pub const fn current(dsp_active: bool) -> Self {
         Self {
-            eq: false,
+            eq: dsp_active,
             spatial: false,
             mic_chain: false,
             chat_mix: true,
