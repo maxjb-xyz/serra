@@ -187,8 +187,10 @@ impl<T: Transport> HidppDevice<T> {
         // [sensor, then big-endian u16s until 0]. A value with its top three bits set is a step:
         // the previous and next values are the ends of a range with that step.
         let words: Vec<u16> = reply[1..]
-            .chunks_exact(2)
-            .map(|pair| u16::from_be_bytes([pair[0], pair[1]]))
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|pair| u16::from_be_bytes(*pair))
             .take_while(|word| *word != 0)
             .collect();
         let mut out = Vec::new();
