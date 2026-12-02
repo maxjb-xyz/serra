@@ -75,14 +75,14 @@ fn lock_settings<'a>(
 
 fn emit_event<T: serde::Serialize + Clone>(app: &AppHandle, name: &str, payload: &T) {
     if let Err(error) = app.emit(name, payload) {
-        eprintln!("serra: failed to emit {name}: {error}");
+        tracing::warn!("failed to emit {name}: {error}");
     }
 }
 
 /// Emits `mixer-changed` so every view picks up a mix change it didn't initiate.
 fn emit_mixer_changed(app: &AppHandle, state: &MixerState) {
     if let Err(error) = app.emit("mixer-changed", state) {
-        eprintln!("serra: failed to emit mixer-changed: {error}");
+        tracing::warn!("failed to emit mixer-changed: {error}");
     }
 }
 

@@ -235,7 +235,7 @@ impl AudioBackend for WasapiBackend {
             output_groups
                 .entry(channel_state.output_device.clone())
                 .or_default()
-                .push((channel, channel_state.level, channel_state.muted));
+                .push((channel, state.effective_level(channel), channel_state.muted));
         }
         for (device, channel_states) in output_groups {
             let endpoint = self.endpoint_for(Direction::Output, device.as_ref())?;

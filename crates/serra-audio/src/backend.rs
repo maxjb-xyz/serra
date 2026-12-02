@@ -103,8 +103,10 @@ mod mock {
             self.state = state.clone();
             for channel in [Channel::Game, Channel::Chat, Channel::Media, Channel::Aux] {
                 let channel_state = &state.channels[&channel];
-                self.channel_levels
-                    .insert(channel, (channel_state.level, channel_state.muted));
+                self.channel_levels.insert(
+                    channel,
+                    (state.effective_level(channel), channel_state.muted),
+                );
             }
             let mic = &state.channels[&Channel::Mic];
             self.mic_endpoint_level = (mic.level, mic.muted);

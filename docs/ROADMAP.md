@@ -1,17 +1,32 @@
 # Serra Roadmap
 
-Each milestone should be usable standalone on your own machine. Scenes and virtual audio come after the pillars already work alone.
+Status as of December 2026. Each phase should be usable on its own. Checkboxes only get ticked once a phase has been verified on real Windows hardware, not just when the code exists.
 
-- [x] **M1 — Shell + Sound (real devices).** Tauri 2 app, dark dashboard (mixer-first, no scene requirement), tray, real WASAPI backend, per-channel EQ, factory general presets, live meters. Real IPC wired end-to-end for Sound. *Remaining before hardware-complete: mic chain (gain/gate/noise suppression/limiter) processing is not yet implemented in serra-audio — types exist, DSP doesn't.*
-- [x] **M2 — Detect + per-game audio presets.** `serra-detect` crate + Tauri IPC wired: process watcher (exe match, then visible top-level window-title fallback), starter game catalog (Valorant/CS2/Apex/Fortnite/CoD — exe names need real-world verification), foreground-wins resolution, auto-apply-on-launch pushes the matching preset into the mixer live. *Honest gap: Steam AppIDs remain catalog metadata, not a live matching signal. Windows exposes neither another process's launch environment nor a definitive process-to-AppID API; Steam marker/local manifest approaches are optional or do not reliably identify the owning process, so Serra does not pretend they are authoritative.*
-- [x] **M3 — Clips.** `serra-capture` crate + Tauri IPC wired: clip library (scan/filter/rename/delete), BufferState, real WGC capture with D3D11 pixel readback, a bounded rolling BGRA buffer, and playable uncompressed AVI saves. *Honest gap: GPU encoding (NVENC/AMF/QSV or libobs) and MP4/WebM transcoding are not implemented; those export formats still refuse rather than relabeling AVI bytes.*
-- [x] **M4 — Devices, narrow.** `serra-devices` crate + Tauri IPC wired: generic HID enumeration (one known device, generic-HID fallback for others), real OpenRGB TCP client, missing-device recovery (remembers and reapplies DPI/polling/lighting on reconnect, matching Sound's endpoint-rebind behavior). *Needs a real device + a running OpenRGB instance for a hands-on verification pass.*
-- [x] **M5 — Optional Scenes.** `serra-scenes` crate + Tauri IPC wired: CRUD, built-in scenes (Playing/In Queue/Stream-Record/Desktop), auto-game resolution. *Honest gap: a scene switch does not yet actually push settings into Sound/Clips/Devices — only scene bookkeeping itself is wired. Cross-pillar apply-on-switch is the remaining work for this milestone to be functionally complete, not just structurally present.*
-- [x] **M6 — Spatial audio (software half).** Real `SpatialRenderer` architecture in serra-audio: Steam Audio via the `audionimbus` crate (bilinear HRTF interpolation, SADIE II default + alternates catalog) and a real `ISpatialAudioClient`-backed Windows Sonic fallback, replacing the old `spatial_enabled: bool` stopgap. Confirmed compiling and linking on real Windows CI (Steam Audio's native library is fetched automatically at build time via `audionimbus`'s documented `auto-install` feature). *Not done: actual bundled HRTF `.sofa` binary assets (the catalog/loading architecture is real, the files themselves are a separate asset-pipeline task), and the virtual-audio-endpoint + driver-signing half below.*
-- [ ] **M6 — Virtual audio + signing (blocked on the user).** Serra virtual audio endpoints ("Serra Chat"/"Serra Game"), app-level routing, attestation-signed driver. Mixer becomes fully Sonar-like. **Genuinely blocked:** needs a real EV code-signing certificate, which requires a verified business entity and a purchase from a CA (DigiCert/GlobalSign) — not something achievable autonomously. Start the cert process whenever ready; it doesn't block the rest of v1.
-- [x] **M7 — Performance defaults + polish.** In-game minimize-to-tray on game focus (auto-restores on exit, never overrides a manual minimize), real Settings persistence (atomic JSON file write), real global hotkeys with conflict detection (`serra-hotkeys`, Win32 `RegisterHotKey` on a dedicated message-pump thread), a lightweight first-run flow (headset pick, capture-permission note, clip-hotkey set — not a wizard), missing-device recovery for peripherals. *Honest gap: `holdNotificationsInGame`'s flag persists and is readable, but there's no OS-notification mechanism anywhere in the codebase yet to actually suppress — nothing fabricated, just no notifications exist yet to hold back.*
-- [ ] **M8 — Widen devices, presets, auto-clip.** More brands/titles, community preset path, safer auto-clip triggers (scene change, game events without injection).
+The full plan, with the reasoning behind each technical choice, lives in the project's planning doc. In short: features first, UI pass last, nothing paid, no kernel driver for v1.
 
-**Not v1:** hitch diagnostics, Linux build, extra controller layers, mobile, a preset/device marketplace.
+## What works today
 
-See [serra-overview.md](serra-overview.md) for the full product spec this roadmap is derived from, and [device-support.md](device-support.md) for the live hardware matrix.
+- **Sound:** per-app volume channels (Game = detected game, Chat = Discord/Teams/etc., Media = everything else). Each channel has a volume, mute and output device, through Windows per-session volume. There are live meters, a Game/Chat balance (ChatMix), and the endpoint rebinds when a headset is unplugged and plugged back in.
+- **Detection:** a game process watcher with a window-title fallback, plus auto-applied per-game level presets.
+- **Shell:** tray, Settings persistence, global hotkeys with conflict detection, minimize-to-tray in game, first-run flow, and file logging.
+- **Clips:** clip library management (list, rename, delete). Capture exists but is a proof of concept (2 fps, no audio, AVI); Phase 1 replaces it.
+
+## What doesn't work yet (and the UI hides it)
+
+- EQ, the mic chain and virtual surround: there's no audio processing yet. This is Phase 2.
+- DPI, polling rate and lighting writes, and battery reads: generic HID can't do them. This is Phase 4.
+- Switching a scene doesn't apply the scene's settings yet. This is Phase 5.
+
+## Phases
+
+- [x] **Phase 0: Foundations and honesty.** Backend capability flags drive the UI. Mock data only runs in dev. Rotating file logs and a panic hook. A real ChatMix. Dead UI components removed. A Windows test checklist ([testing.md](testing.md)).
+- [ ] **Phase 1: Clips for real.** Windows.Graphics.Capture of the game window, GPU-side colour conversion, Media Foundation hardware H.264/HEVC, an encoded-packet ring buffer, and MP4 with game audio and an optional mic track. Done when a 60 s 1080p60 buffer saves a playable MP4 within 2 s, using under 5% GPU and under 300 MB RAM.
+- [ ] **Phase 2: Per-channel audio via Serra's APO.** A stream-effect APO loaded by Windows' audio engine (registered the way Equalizer APO is). It applies per-app EQ, a limiter and binaural audio before the mix, with zero added latency. Stream-to-app matching through session events, and the mic chain on the capture device. Starts with a 1-week spike on stream identification.
+- [ ] **Phase 4: Devices.** Logitech HID++ 2.0 (DPI, report rate, battery, RGB), then Razer headset battery and sidetone, then HyperX keyboard lighting via a bundled OpenRGB sidecar.
+- [ ] **Phase 5: Scenes, signing and shipping.** Scene apply across pillars with rollback, a free SignPath signing pipeline, an NSIS installer and the Tauri updater.
+- [ ] **Phase 6: UI pass.** Done against real capabilities. Keeps the ASCII aesthetic.
+- [ ] **Phase 7 (optional): named Serra devices.** "Serra Game/Chat/Media/Mic" virtual devices through our own signed driver. Needs a paid EV certificate, so it's deferred.
+
+**Not v1:** software macros (an anti-cheat risk), hitch diagnostics, a Linux build (PipeWire makes channels easy there later), a preset/device marketplace.
+
+See [serra-overview.md](serra-overview.md) for the product spec and [device-support.md](device-support.md) for the hardware matrix.

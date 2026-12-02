@@ -46,6 +46,22 @@ export type * from "./types";
 /** True inside the Tauri webview; false in a plain browser. */
 const inShell = isTauri();
 
+/**
+ * Mock data only ever serves UI development (`npm run dev`, or a build with VITE_SERRA_MOCK=1 for
+ * screenshots). A production build outside the shell has no backend and says so instead of
+ * showing fake devices and clips.
+ */
+export const mockMode = !inShell && (import.meta.env.DEV || import.meta.env.VITE_SERRA_MOCK === "1");
+
+/** False when this UI has neither the Serra shell nor dev mock data behind it. */
+export const backendAvailable = inShell || mockMode;
+
+class BackendUnavailable extends Error {
+  constructor(command: string) {
+    super(`Serra backend unavailable (${command}); open Serra from the desktop app.`);
+  }
+}
+
 /** Simulated IPC latency for mock-served calls, so the UI is honest about async boundaries. */
 const LATENCY_MS = 40;
 function call<T>(fn: () => T, latency = LATENCY_MS): Promise<T> {
@@ -62,7 +78,9 @@ function call<T>(fn: () => T, latency = LATENCY_MS): Promise<T> {
 
 /** A wired backend call: real IPC in the shell, the mock in a plain browser. */
 function backend<T>(command: string, args: InvokeArgs | undefined, fallback: () => T, latency?: number): Promise<T> {
-  return inShell ? invoke<T>(command, args) : call(fallback, latency);
+  if (inShell) return invoke<T>(command, args);
+  if (mockMode) return call(fallback, latency);
+  return Promise.reject(new BackendUnavailable(command));
 }
 
 // ───────────────────────────── Sound (serra-audio) ─────────────────────────────
@@ -117,6 +135,7 @@ export const applyGamePreset = (id: GamePresetId): Promise<MixerState> =>
  * Consumers must write frames into a ref/buffer — never React state.
  */
 export function subscribeMeters(onFrames: (frames: MeterFrame[]) => void): () => void {
+  if (!inShell && !mockMode) return () => {};
   if (!inShell) {
     let raf = 0;
     const tick = (t: number) => {
@@ -212,7 +231,7 @@ export const deleteScene = (id: SceneId): Promise<SceneState> =>
 // ───────────────────────────── Settings (shell) ─────────────────────────────
 /** `settings_get`; the OS registration is authoritative for launch-on-startup. */
 export async function getSettings(): Promise<Settings> {
-  if (!inShell) return call(mock.getSettings);
+  if (!inShell) return mockMode ? call(mock.getSettings) : Promise.reject(new BackendUnavailable("settings_get"));
   const [settings, launchOnStartup] = await Promise.all([
     invoke<Settings>("settings_get"),
     isAutostartEnabled(),
@@ -222,7 +241,7 @@ export async function getSettings(): Promise<Settings> {
 
 /** `settings_set`; updates the OS autostart registration before persisting that preference. */
 export async function setSettings(patch: Partial<Settings>): Promise<Settings> {
-  if (!inShell) return call(() => mock.setSettings(patch));
+  if (!inShell) return mockMode ? call(() => mock.setSettings(patch)) : Promise.reject(new BackendUnavailable("settings_set"));
   if (patch.launchOnStartup !== undefined) {
     await (patch.launchOnStartup ? enableAutostart() : disableAutostart());
   }
@@ -254,6 +273,7 @@ const SHELL_EVENTS: ReadonlySet<EventName> = new Set<EventName>([
 
 /** Backend → UI events: `listen()` for shell-emitted events, the mock bus for the rest. */
 export function subscribe<E extends EventName>(event: E, handler: (payload: EventMap[E]) => void): () => void {
+  if (!inShell && !mockMode) return () => {};
   if (!inShell || !SHELL_EVENTS.has(event)) return mock.on(event, handler);
   let closed = false;
   const unlisten = listen<EventMap[E]>(event, (e) => handler(e.payload));

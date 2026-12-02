@@ -80,9 +80,15 @@ const mixer: MixerState = {
   },
   monitor: {
     endpoint: "ep-headset",
-    sends: { Game: 1, Chat: 1, Media: 0.8, Mic: 0, Aux: 0.5 },
+    sends: { Game: 1, Chat: 1, Media: 1, Mic: 1, Aux: 1 },
   },
   appliedPreset: null,
+  // Mirrors the real backend so UI work shows what users actually get. Set localStorage
+  // `serra.mockAllCapabilities` to "true" to design controls that aren't live yet.
+  capabilities:
+    typeof localStorage !== "undefined" && localStorage.getItem("serra.mockAllCapabilities") === "true"
+      ? { eq: true, spatial: true, micChain: true, chatMix: true }
+      : { eq: false, spatial: false, micChain: false, chatMix: true },
 };
 
 const GENERAL: Record<GeneralPreset, { levels: Record<Channel, number>; eq: number[]; spatial: MixerState["spatial"] }> = {

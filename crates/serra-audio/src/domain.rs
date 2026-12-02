@@ -82,6 +82,22 @@ pub struct MixerState {
     pub spatial: SpatialSettings,
 }
 
+impl MixerState {
+    /// The volume actually applied to an output channel: its fader times its Game/Chat balance
+    /// send (`headphone_monitor`). Mic is never scaled by the balance.
+    pub fn effective_level(&self, channel: Channel) -> f32 {
+        let level = self.channels.get(&channel).map_or(1.0, |state| state.level);
+        if channel == Channel::Mic {
+            return level;
+        }
+        let send = self
+            .headphone_monitor
+            .get(&channel)
+            .map_or(1.0, |state| state.level);
+        (level * send).clamp(0.0, 1.0)
+    }
+}
+
 impl Default for MixerState {
     fn default() -> Self {
         let channels = ALL_CHANNELS

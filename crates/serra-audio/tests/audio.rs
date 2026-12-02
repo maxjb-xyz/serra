@@ -152,3 +152,26 @@ fn starter_presets_match_the_shared_schema() {
     assert!(valorant.channel_eq.contains_key(&Channel::Game));
     assert!(cs2.channel_eq.contains_key(&Channel::Chat));
 }
+
+#[test]
+fn chat_mix_send_scales_output_session_volume_but_not_mic() {
+    let mut state = MixerState::default();
+    state.channels.get_mut(&Channel::Game).unwrap().level = 0.8;
+    state
+        .headphone_monitor
+        .get_mut(&Channel::Game)
+        .unwrap()
+        .level = 0.5;
+    state
+        .headphone_monitor
+        .get_mut(&Channel::Mic)
+        .unwrap()
+        .level = 0.0;
+    let mut backend = MockBackend::default();
+    backend.apply_mixer_state(&state).unwrap();
+    let (game, _) = backend.channel_volume(Channel::Game).unwrap();
+    assert!((game - 0.4).abs() < 1e-6);
+    assert_eq!(backend.channel_volume(Channel::Chat), Some((1.0, false)));
+    assert_eq!(backend.mic_endpoint_volume(), (1.0, false));
+    assert_eq!(state.effective_level(Channel::Mic), 1.0);
+}

@@ -10,6 +10,7 @@ mod devices_state;
 mod dto;
 mod engine;
 mod hotkeys_state;
+mod logging;
 mod scenes_state;
 mod settings_state;
 mod state;
@@ -88,6 +89,9 @@ mod app {
         ))
     }
 
+    /// Keeps the background log writer alive for the app's lifetime.
+    struct LogGuard(#[allow(dead_code)] tracing_appender::non_blocking::WorkerGuard);
+
     pub fn run() {
         tauri::Builder::default()
             .plugin(tauri_plugin_autostart::init(
@@ -97,6 +101,12 @@ mod app {
             .manage(MeterStreams::default())
             .manage(PerformanceState::default())
             .setup(|app| {
+                match crate::logging::init(&app.path().app_log_dir()?) {
+                    Ok(guard) => {
+                        app.manage(LogGuard(guard));
+                    }
+                    Err(error) => eprintln!("serra: file logging unavailable: {error:#}"),
+                }
                 let handle = app.handle().clone();
                 let (change_tx, change_rx) = mpsc::channel::<DeviceChange>();
                 let on_change: DeviceChangeCallback = Arc::new(move |change| {
@@ -230,7 +240,7 @@ mod app {
                         Ok(endpoints) => {
                             let _ = app.emit("endpoints-changed", endpoints);
                         }
-                        Err(error) => eprintln!("serra: endpoint refresh failed: {error:#}"),
+                        Err(error) => tracing::warn!("endpoint refresh failed: {error:#}"),
                     }
                 }
             })
@@ -257,7 +267,7 @@ mod app {
                         Ok(devices) => {
                             let _ = app.emit("devices-changed", devices);
                         }
-                        Err(error) => eprintln!("serra: peripheral refresh failed: {error}"),
+                        Err(error) => tracing::warn!("peripheral refresh failed: {error}"),
                     }
                 }
             })
@@ -307,7 +317,7 @@ mod app {
                             Err(_) => break,
                         };
                         if let Err(error) = result {
-                            eprintln!("serra: game audio target update failed: {error:#}");
+                            tracing::warn!("game audio target update failed: {error:#}");
                         }
                     }
                     let detect_shell = app.state::<commands::DetectState>();
@@ -318,7 +328,7 @@ mod app {
                     let (active, preset) = match update {
                         Ok(update) => update,
                         Err(error) => {
-                            eprintln!("serra: game detection update failed: {error:#}");
+                            tracing::warn!("game detection update failed: {error:#}");
                             continue;
                         }
                     };
@@ -346,7 +356,7 @@ mod app {
                                 let _ = app.emit("mixer-changed", mixer);
                             }
                             Err(error) => {
-                                eprintln!("serra: game preset auto-apply failed: {error:#}")
+                                tracing::warn!("game preset auto-apply failed: {error:#}")
                             }
                         }
                     }

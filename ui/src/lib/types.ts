@@ -79,6 +79,19 @@ export interface MixerState {
   monitor: MonitorMix;
   /** What was applied last (general preset or per-game preset id), if any. */
   appliedPreset: AppliedPreset | null;
+  /** Which Sound features the backend actually applies. Controls for `false` ones are hidden. */
+  capabilities: AudioCapabilities;
+}
+
+export interface AudioCapabilities {
+  /** Per-channel EQ and the EQ presets are processed. */
+  eq: boolean;
+  /** Virtual surround is rendered. */
+  spatial: boolean;
+  /** Mic chain (noise suppression, gate, limiter) is processed. */
+  micChain: boolean;
+  /** The Game/Chat balance scales per-app volumes. */
+  chatMix: boolean;
 }
 
 export type AppliedPreset =

@@ -4,7 +4,7 @@ Windows-first gamer console for **sound**, **clips**, and **peripherals** — on
 
 Each pillar (Sound, Clips, Devices) works entirely on its own. Optional **Game Scenes** can bundle any subset of them per game. Free, ad-free, no account. Built in public. Rust + Tauri. Linux support later.
 
-> **Status: early build.** See [docs/ROADMAP.md](docs/ROADMAP.md) for the milestone plan and what's implemented today.
+> **Status: early build.** Per-app volume channels, game detection, hotkeys and the clip library work today; EQ, real clip encoding and device controls are in progress. See [docs/ROADMAP.md](docs/ROADMAP.md) for exactly what works.
 
 ## Why
 
