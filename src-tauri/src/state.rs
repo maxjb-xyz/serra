@@ -84,7 +84,7 @@ impl AudioShell {
                     .collect(),
             },
             applied_preset: self.stopgaps.applied.clone(),
-            capabilities: AudioCapabilities::current(),
+            capabilities: AudioCapabilities::current(self.engine.dsp_active()),
         }
     }
 
@@ -161,6 +161,7 @@ impl AudioShell {
         *slot = db;
         self.set_channel_eq(key, graphic_to_preset("Custom", &bands))?;
         self.stopgaps.applied = None;
+        self.push_eq();
         Ok(self.channel(channel))
     }
 
@@ -180,12 +181,14 @@ impl AudioShell {
             self.mixer.apply_eq_preset(key, bypass_preset())?;
             self.stopgaps.eq_bypass.insert(key, current);
         }
+        self.push_eq();
         Ok(self.channel(channel))
     }
 
     pub fn reset_eq(&mut self, channel: Channel) -> Result<ChannelState> {
         let key = audio::Channel::from(channel);
         self.set_channel_eq(key, graphic_to_preset("Flat", &dto::flat_bands()))?;
+        self.push_eq();
         Ok(self.channel(channel))
     }
 
@@ -254,6 +257,7 @@ impl AudioShell {
         self.stopgaps.eq_bypass.remove(&audio::Channel::Game);
         self.mixer.apply_eq_preset(audio::Channel::Game, eq)?;
         self.stopgaps.applied = Some(AppliedPreset::General { preset });
+        self.push_eq();
         Ok(self.snapshot())
     }
 
@@ -284,6 +288,7 @@ impl AudioShell {
         self.stopgaps.applied = Some(AppliedPreset::Game {
             preset_id: preset.id,
         });
+        self.push_eq();
         Ok(self.snapshot())
     }
 
@@ -300,6 +305,14 @@ impl AudioShell {
         }
         self.mixer = next;
         Ok(())
+    }
+
+    /// Sends the current EQ of every channel to Serra's audio engine. EQ is advisory to the
+    /// backend (it simply isn't heard without the engine), so a failure is logged, not surfaced.
+    fn push_eq(&self) {
+        if let Err(error) = self.engine.apply_eq(self.current_eq_map()) {
+            tracing::warn!("could not send EQ to the audio engine: {error:#}");
+        }
     }
 
     /// Sets a channel's EQ, respecting bypass (a bypassed channel only updates its stashed curve).

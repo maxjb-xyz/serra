@@ -13,7 +13,7 @@ The full plan, with the reasoning behind each technical choice, lives in the pro
 
 ## What doesn't work yet (and the UI hides it)
 
-- EQ, the mic chain and virtual surround: there's no audio processing yet. This is Phase 2.
+- Per-app EQ is code complete (Phase 2) but needs a hardware test, and the installer doesn't enable the engine yet (run `serra-engine-setup install` by hand). The mic chain and virtual surround aren't built yet.
 - DPI, polling rate and lighting writes, and battery reads: generic HID can't do them. This is Phase 4.
 - Switching a scene doesn't apply the scene's settings yet. This is Phase 5.
 
@@ -21,7 +21,7 @@ The full plan, with the reasoning behind each technical choice, lives in the pro
 
 - [x] **Phase 0: Foundations and honesty.** Backend capability flags drive the UI. Mock data only runs in dev. Rotating file logs and a panic hook. A real ChatMix. Dead UI components removed. A Windows test checklist ([testing.md](testing.md)).
 - [ ] **Phase 1: Clips for real.** *Code complete; waiting on a hardware test.* Windows.Graphics.Capture of the primary monitor, GPU-side colour conversion, Media Foundation hardware H.264, an encoded-packet ring buffer, and MP4 with system audio. Follow-ups: per-game window capture, a mic track, HEVC, and a software encoder fallback for PCs without a GPU encoder. Done when a 60 s 1080p60 buffer saves a playable MP4 within 2 s, using under 5% GPU and under 300 MB RAM.
-- [ ] **Phase 2: Per-channel audio via Serra's APO.** A stream-effect APO loaded by Windows' audio engine (registered the way Equalizer APO is). It applies per-app EQ, a limiter and binaural audio before the mix, with zero added latency. Stream-to-app matching through session events, and the mic chain on the capture device. Starts with a 1-week spike on stream identification.
+- [ ] **Phase 2: Per-channel audio via Serra's APO.** *Per-app EQ is code complete; waiting on a hardware test.* A stream-effect APO (`crates/serra-apo`) is loaded by Windows' audio engine and runs Serra's shared DSP (`crates/serra-dsp`: EQ, smooth gain, a zero-latency limiter) on each app's stream before the mix, adding zero latency. Windows gives an APO no process id, so Serra matches each stream to its app by correlating the APO's live meter with Windows' per-session meters (`serra-audio::stream_match`), then publishes that channel's EQ over lock-free shared memory. `serra-engine-setup` enables it on every output device, keeping vendor effects chained after it. Still to do: the mic chain on the capture device, virtual surround in the engine, and enabling the engine automatically on newly connected devices.
 - [ ] **Phase 4: Devices.** Logitech HID++ 2.0 (DPI, report rate, battery, RGB), then Razer headset battery and sidetone, then HyperX keyboard lighting via a bundled OpenRGB sidecar.
 - [ ] **Phase 5: Scenes, signing and shipping.** Scene apply across pillars with rollback, a free SignPath signing pipeline, an NSIS installer and the Tauri updater.
 - [ ] **Phase 6: UI pass.** Done against real capabilities. Keeps the ASCII aesthetic.

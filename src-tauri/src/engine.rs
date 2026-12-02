@@ -7,7 +7,7 @@
 
 use crate::dto::{AudioEndpoint, Flow};
 use anyhow::{anyhow, Context, Result};
-use serra_audio::{AudioBackend, Channel, DeviceChangeCallback, MixerState};
+use serra_audio::{AudioBackend, Channel, DeviceChangeCallback, EqPreset, MixerState};
 use std::collections::HashMap;
 use std::sync::mpsc;
 use std::thread;
@@ -19,6 +19,8 @@ enum Request {
     SetGameTarget(Option<u32>, Reply<()>),
     ListEndpoints(Reply<Vec<AudioEndpoint>>),
     ReadMeters(Reply<HashMap<Channel, f32>>),
+    ApplyEq(HashMap<Channel, EqPreset>, Reply<()>),
+    DspActive(Reply<bool>),
 }
 
 #[derive(Debug, Clone)]
@@ -83,6 +85,16 @@ impl AudioEngine {
     pub fn read_meters(&self) -> Result<HashMap<Channel, f32>> {
         self.request(Request::ReadMeters)
     }
+
+    /// Sends every channel's EQ to Serra's audio engine.
+    pub fn apply_eq(&self, eq: HashMap<Channel, EqPreset>) -> Result<()> {
+        self.request(|reply| Request::ApplyEq(eq, reply))
+    }
+
+    /// Whether Serra's audio engine is running, so EQ is really applied.
+    pub fn dsp_active(&self) -> bool {
+        self.request(Request::DspActive).unwrap_or(false)
+    }
 }
 
 fn serve<B: AudioBackend>(mut backend: B, rx: mpsc::Receiver<Request>) {
@@ -100,6 +112,12 @@ fn serve<B: AudioBackend>(mut backend: B, rx: mpsc::Receiver<Request>) {
             }
             Request::ReadMeters(reply) => {
                 let _ = reply.send(backend.read_meters());
+            }
+            Request::ApplyEq(eq, reply) => {
+                let _ = reply.send(backend.apply_channel_eq(&eq));
+            }
+            Request::DspActive(reply) => {
+                let _ = reply.send(Ok(backend.dsp_active()));
             }
         }
     }
@@ -129,6 +147,10 @@ fn serve_unavailable(error: &str, rx: mpsc::Receiver<Request>) {
             Request::SetGameTarget(_, reply) => fail(reply, error),
             Request::ListEndpoints(reply) => fail(reply, error),
             Request::ReadMeters(reply) => fail(reply, error),
+            Request::ApplyEq(_, reply) => fail(reply, error),
+            Request::DspActive(reply) => {
+                let _ = reply.send(Ok(false));
+            }
         }
     }
 }

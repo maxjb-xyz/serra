@@ -2,6 +2,8 @@
 resolver = "2"
 members = [
     "crates/serra-audio",
+    "crates/serra-dsp",
+    "crates/serra-apo",
     "crates/serra-capture",
     "crates/serra-devices",
     "crates/serra-detect",

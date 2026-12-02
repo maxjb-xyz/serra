@@ -18,7 +18,21 @@ Reference hardware: a Razer headset, a HyperX keyboard and a Logitech mouse.
 - [ ] Launch a catalog game (for example Valorant or CS2): its audio follows the Game fader.
 - [ ] ChatMix: dragging toward Chat lowers the game; toward Game lowers Discord; the centre leaves both at the fader level.
 - [ ] Unplug and replug the headset: channels rebind with no restart.
-- [ ] EQ, surround and mic effects are **not shown** (until Phase 2 turns them on).
+- [ ] Before the audio engine is installed: EQ, surround and mic effects are **not shown**.
+
+### Audio engine (Phase 2)
+
+Build it with `cargo build --release -p serra-apo`, then from an **admin** terminal run `target\release\serra-engine-setup.exe install`. Audio cuts out for a second while Windows Audio restarts.
+
+- [ ] `serra-engine-setup status` lists each output device as `enabled`, with any vendor effects (Realtek/Dolby/THX) still in its chain after Serra's.
+- [ ] With Serra closed, everything sounds exactly as before (the engine passes audio through untouched).
+- [ ] Open Serra: the EQ controls appear on Game/Chat/Media. Serra's log says `connected to Serra's audio engine`.
+- [ ] Play a game with Discord and Spotify running. Within ~2 s of each app making sound, a strong Game EQ preset (for example Night) changes only the game's sound, not Discord or Spotify.
+- [ ] Boosting a band a lot doesn't clip or distort (the safety limiter catches it).
+- [ ] No added latency: compare a game's audio/visual sync and Discord's voice delay with the engine on and off.
+- [ ] Switching EQ presets mid-game produces no clicks.
+- [ ] `serra-engine-setup uninstall` puts every device's chain back to what it was, and audio still works.
+- [ ] If EQ never applies, run `status` and check whether "audio enhancements are off" for that device (Windows then skips every effect).
 
 ## Detection
 

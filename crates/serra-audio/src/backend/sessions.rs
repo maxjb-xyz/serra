@@ -103,6 +103,27 @@ pub fn read_channel_peaks(
     Ok(peaks)
 }
 
+/// One app session as the engine bridge sees it: who owns it, which channel that makes it, and
+/// its live meter.
+pub struct SessionMeter {
+    pub pid: u32,
+    pub channel: Option<Channel>,
+    pub meter: IAudioMeterInformation,
+}
+
+/// Every app session on an endpoint with the output channel it belongs to.
+pub fn session_meters(endpoint: &IMMDevice, game_pid: Option<u32>) -> Result<Vec<SessionMeter>> {
+    const OUTPUTS: [Channel; 4] = [Channel::Game, Channel::Chat, Channel::Media, Channel::Aux];
+    Ok(enumerate(endpoint)?
+        .into_iter()
+        .map(|session| SessionMeter {
+            pid: session.pid,
+            channel: owning_channel(&OUTPUTS, game_pid, &session),
+            meter: session.meter,
+        })
+        .collect())
+}
+
 fn owning_channel(
     channels: &[Channel],
     game_pid: Option<u32>,

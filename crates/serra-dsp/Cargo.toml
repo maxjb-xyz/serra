@@ -1,0 +1,9 @@
+[package]
+name = "serra-dsp"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Allocation-free, zero-latency DSP shared by Serra's APO and future audio driver"
+
+[dependencies]
