@@ -3132,6 +3132,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "serra-dsp"
+version = "0.1.0"
+
+[[package]]
 name = "serra-hotkeys"
 version = "0.1.0"
 dependencies = [

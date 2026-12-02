@@ -2,6 +2,7 @@ mod backend;
 mod domain;
 mod mixer;
 mod spatial;
+pub mod stream_match;
 
 #[cfg(not(windows))]
 pub use backend::MockBackend;
