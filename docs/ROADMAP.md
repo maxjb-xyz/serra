@@ -9,7 +9,7 @@ The full plan, with the reasoning behind each technical choice, lives in the pro
 - **Sound:** per-app volume channels (Game = detected game, Chat = Discord/Teams/etc., Media = everything else). Each channel has a volume, mute and output device, through Windows per-session volume. There are live meters, a Game/Chat balance (ChatMix), and the endpoint rebinds when a headset is unplugged and plugged back in.
 - **Detection:** a game process watcher with a window-title fallback, plus auto-applied per-game level presets.
 - **Shell:** tray, Settings persistence, global hotkeys with conflict detection, minimize-to-tray in game, first-run flow, and file logging.
-- **Clips:** clip library management (list, rename, delete). Capture exists but is a proof of concept (2 fps, no audio, AVI); Phase 1 replaces it.
+- **Clips (code complete, needs a hardware test):** a replay buffer of the primary monitor at up to 1080p60. It uses Windows.Graphics.Capture, GPU BGRA→NV12 conversion and your GPU's hardware H.264 encoder (NVENC, AMF or Quick Sync through Media Foundation), plus system audio through WASAPI loopback and AAC. It keeps compressed packets in memory and saves an MP4 on the hotkey. The library supports list, rename, delete and MP4 export.
 
 ## What doesn't work yet (and the UI hides it)
 
@@ -20,7 +20,7 @@ The full plan, with the reasoning behind each technical choice, lives in the pro
 ## Phases
 
 - [x] **Phase 0: Foundations and honesty.** Backend capability flags drive the UI. Mock data only runs in dev. Rotating file logs and a panic hook. A real ChatMix. Dead UI components removed. A Windows test checklist ([testing.md](testing.md)).
-- [ ] **Phase 1: Clips for real.** Windows.Graphics.Capture of the game window, GPU-side colour conversion, Media Foundation hardware H.264/HEVC, an encoded-packet ring buffer, and MP4 with game audio and an optional mic track. Done when a 60 s 1080p60 buffer saves a playable MP4 within 2 s, using under 5% GPU and under 300 MB RAM.
+- [ ] **Phase 1: Clips for real.** *Code complete; waiting on a hardware test.* Windows.Graphics.Capture of the primary monitor, GPU-side colour conversion, Media Foundation hardware H.264, an encoded-packet ring buffer, and MP4 with system audio. Follow-ups: per-game window capture, a mic track, HEVC, and a software encoder fallback for PCs without a GPU encoder. Done when a 60 s 1080p60 buffer saves a playable MP4 within 2 s, using under 5% GPU and under 300 MB RAM.
 - [ ] **Phase 2: Per-channel audio via Serra's APO.** A stream-effect APO loaded by Windows' audio engine (registered the way Equalizer APO is). It applies per-app EQ, a limiter and binaural audio before the mix, with zero added latency. Stream-to-app matching through session events, and the mic chain on the capture device. Starts with a 1-week spike on stream identification.
 - [ ] **Phase 4: Devices.** Logitech HID++ 2.0 (DPI, report rate, battery, RGB), then Razer headset battery and sidetone, then HyperX keyboard lighting via a bundled OpenRGB sidecar.
 - [ ] **Phase 5: Scenes, signing and shipping.** Scene apply across pillars with rollback, a free SignPath signing pipeline, an NSIS installer and the Tauri updater.

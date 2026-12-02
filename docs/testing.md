@@ -31,10 +31,17 @@ Reference hardware: a Razer headset, a HyperX keyboard and a Logitech mouse.
 - [ ] "Minimize to tray" hides Serra when a game takes focus and restores it after the game exits.
 - [ ] Start with Windows survives a reboot.
 
-## Clips (Phase 1 will extend this)
+## Clips
 
-- [ ] Arming the buffer and pressing the clip hotkey saves a file into Videos\Serra that appears in the library.
-- [ ] Rename and delete work and survive restarting Serra.
+- [ ] Arming the buffer starts without any picker; the log (`%APPDATA%\..\Local\<app>\logs\serra.log`) shows `replay buffer armed` with the resolution, bitrate and encoder (Nvenc/Amf/Qsv).
+- [ ] Windows 11: no yellow capture border appears around the screen.
+- [ ] Play a game for 40 s with a 30 s buffer, press the clip hotkey: an `.mp4` appears in Videos\Serra within about 2 s and shows up in the library.
+- [ ] The MP4 plays in the Windows Media Player and in a browser, is about 30 s long, is smooth (60 fps), and has game audio in sync with the picture.
+- [ ] Clip while nothing is playing: the clip still has a (silent) audio track and plays fine.
+- [ ] In-game frame rate drops by less than 5% with the buffer armed (compare with it disarmed). Task Manager shows Serra under ~300 MB RAM.
+- [ ] Disarm and re-arm a few times; save works every time and the log has no errors.
+- [ ] Rename, delete and Export → MP4 work and survive restarting Serra.
+- [ ] If anything fails, send the `serra.log` lines starting at `replay buffer armed`.
 
 ## Devices (Phase 4 will extend this)
 

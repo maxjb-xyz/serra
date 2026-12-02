@@ -35,7 +35,7 @@ export function FirstRun() {
               {outputs.map((endpoint) => <option key={endpoint.id} value={endpoint.id}>{endpoint.name}</option>)}
             </Select>
           </SetupRow>
-          <SetupRow icon={<MonitorUp size={18} />} title="Allow game capture" detail="Windows will show its own secure picker the first time capture starts.">
+          <SetupRow icon={<MonitorUp size={18} />} title="Game capture" detail="Clips record your main monitor with your GPU's video encoder, so games keep their frame rate.">
             <span className="flex items-center gap-1.5 text-xs text-fg-muted"><Check size={14} className="text-accent" /> No permission needed yet</span>
           </SetupRow>
           <SetupRow icon={<Keyboard size={18} />} title="Set your clip hotkey" detail="Click, then press the shortcut you want to use in-game.">

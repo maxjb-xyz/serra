@@ -78,8 +78,7 @@ mod app {
         serra_detect::MockProcessWatcher::default()
     }
 
-    /// Construct capture state without prompting. Source selection is deferred until the user
-    /// arms the buffer so a canceled picker can never abort application startup.
+    /// Construct capture state. Arming records the primary monitor; nothing is opened until then.
     #[cfg(windows)]
     fn make_capture_backend(app: &tauri::App) -> anyhow::Result<serra_capture::WgcCaptureBackend> {
         let save_path = app.path().video_dir()?.join("Serra");
