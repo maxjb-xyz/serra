@@ -57,7 +57,12 @@ Build it with `cargo build --release -p serra-apo`, then from an **admin** termi
 - [ ] Rename, delete and Export → MP4 work and survive restarting Serra.
 - [ ] If anything fails, send the `serra.log` lines starting at `replay buffer armed`.
 
-## Devices (Phase 4 will extend this)
+## Devices
 
-- [ ] The Logitech mouse, HyperX keyboard and Razer headset are listed, and unplugging one updates the list.
-- [ ] Devices without a supported protocol show no DPI, polling or lighting controls.
+- [ ] **G502 (any G502 model):** listed once (not as a generic HID mouse), with its real name, current DPI, DPI stages and polling rate.
+- [ ] Clicking a DPI stage changes the cursor speed immediately; the value shown matches.
+- [ ] Polling-rate choices match what the mouse supports (G502 HERO: 125/250/500/1000 Hz) and switching works.
+- [ ] G502 Lightspeed only: battery shows and changes over time; it shows "Wireless".
+- [ ] Unplug/replug the mouse (or receiver): it disappears and comes back with no restart.
+- [ ] **BlackShark V2 (wired, via its USB sound card):** listed as a headset with a Sidetone slider. Talking with the slider up, you hear yourself in the headset with no delay; at 0 you don't. The Sound settings → BlackShark → Properties → Levels → "Microphone" slider moves with it.
+- [ ] **HyperX Alloy Origins:** with OpenRGB running in server mode (`OpenRGB.exe --server`), it's listed with Lighting on/off and brightness, and both change the keyboard. (Serra will bundle and start OpenRGB itself in Phase 5.)

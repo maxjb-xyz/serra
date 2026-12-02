@@ -24,7 +24,9 @@ impl Default for MockDeviceBackend {
                 protocol: Protocol::Hid,
                 dpi: Some(800),
                 dpi_stages: Some(vec![400, 800, 1_600]),
+                polling_rates: None,
                 polling_hz: Some(1_000),
+                sidetone: None,
                 lighting: Some(default_lighting()),
             },
             Device {
@@ -38,7 +40,9 @@ impl Default for MockDeviceBackend {
                 protocol: Protocol::Via,
                 dpi: None,
                 dpi_stages: None,
+                polling_rates: None,
                 polling_hz: Some(1_000),
+                sidetone: None,
                 lighting: Some(default_lighting()),
             },
             Device {
@@ -52,7 +56,9 @@ impl Default for MockDeviceBackend {
                 protocol: Protocol::Hid,
                 dpi: None,
                 dpi_stages: None,
+                polling_rates: None,
                 polling_hz: None,
+                sidetone: None,
                 lighting: Some(default_lighting()),
             },
             Device {
@@ -66,7 +72,9 @@ impl Default for MockDeviceBackend {
                 protocol: Protocol::Hid,
                 dpi: None,
                 dpi_stages: None,
+                polling_rates: None,
                 polling_hz: None,
+                sidetone: None,
                 lighting: None,
             },
         ];

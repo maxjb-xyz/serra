@@ -6,9 +6,12 @@
 //! feature report for changing DPI or polling rate, so those writes deliberately
 //! return [`Error::Unsupported`]. This avoids guessing at vendor protocols.
 
+pub mod hidpp;
 mod mock;
 mod openrgb;
 
+#[cfg(windows)]
+mod sidetone;
 #[cfg(windows)]
 mod windows;
 
@@ -125,8 +128,14 @@ pub struct Device {
     pub dpi_stages: Option<Vec<u32>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub polling_hz: Option<u32>,
+    /// Polling rates the device accepts, highest first.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub polling_rates: Option<Vec<u32>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub lighting: Option<Lighting>,
+    /// Headset sidetone (hearing your own mic), `0.0..=1.0`, when the headset supports it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sidetone: Option<f32>,
 }
 
 /// Backend seam used by the future Tauri `devices_list`/`devices_update` commands.
@@ -136,6 +145,10 @@ pub trait DeviceBackend {
     fn set_polling_rate(&mut self, id: &DeviceId, hz: u32) -> Result<()>;
     fn set_lighting(&mut self, id: &DeviceId, lighting: Lighting) -> Result<()>;
     fn read_battery(&self, id: &DeviceId) -> Result<Option<u8>>;
+    /// Sets headset sidetone, `0.0..=1.0`.
+    fn set_sidetone(&mut self, id: &DeviceId, _level: f32) -> Result<()> {
+        Err(Error::Unsupported(format!("{id} has no sidetone control")))
+    }
     fn subscribe_device_changes(
         &mut self,
         callback: impl Fn(DeviceId) + Send + 'static,
@@ -159,7 +172,9 @@ mod tests {
             protocol: Protocol::Hid,
             dpi: Some(800),
             dpi_stages: Some(vec![400, 800]),
+            polling_rates: None,
             polling_hz: Some(1_000),
+            sidetone: None,
             lighting: Some(Lighting {
                 enabled: true,
                 brightness: 0.5,

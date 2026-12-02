@@ -11,6 +11,7 @@ trait DeviceDriver: Send {
     fn set_dpi(&mut self, id: &DeviceId, dpi: u32) -> serra_devices::Result<()>;
     fn set_polling_rate(&mut self, id: &DeviceId, hz: u32) -> serra_devices::Result<()>;
     fn set_lighting(&mut self, id: &DeviceId, lighting: Lighting) -> serra_devices::Result<()>;
+    fn set_sidetone(&mut self, id: &DeviceId, level: f32) -> serra_devices::Result<()>;
     fn subscribe(
         &mut self,
         callback: Box<dyn Fn(DeviceId) + Send + 'static>,
@@ -30,6 +31,9 @@ impl<T: DeviceBackend + Send> DeviceDriver for T {
     fn set_lighting(&mut self, id: &DeviceId, lighting: Lighting) -> serra_devices::Result<()> {
         DeviceBackend::set_lighting(self, id, lighting)
     }
+    fn set_sidetone(&mut self, id: &DeviceId, level: f32) -> serra_devices::Result<()> {
+        DeviceBackend::set_sidetone(self, id, level)
+    }
     fn subscribe(
         &mut self,
         callback: Box<dyn Fn(DeviceId) + Send + 'static>,
@@ -45,6 +49,7 @@ pub struct DevicePatch {
     pub dpi: Option<u32>,
     pub polling_hz: Option<u32>,
     pub lighting: Option<Lighting>,
+    pub sidetone: Option<f32>,
 }
 
 pub struct DevicesShell {
@@ -93,7 +98,9 @@ impl DevicesShell {
                         protocol: serra_devices::Protocol::OpenRgb,
                         dpi: None,
                         dpi_stages: None,
+                        polling_rates: None,
                         polling_hz: None,
+                        sidetone: None,
                         lighting: Some(Lighting {
                             enabled: true,
                             brightness: 1.0,
@@ -141,6 +148,9 @@ impl DevicesShell {
         if let Some(hz) = patch.polling_hz {
             self.driver.set_polling_rate(id, hz)?;
         }
+        if let Some(level) = patch.sidetone {
+            self.driver.set_sidetone(id, level)?;
+        }
         if let Some(lighting) = patch.lighting.clone() {
             #[cfg(windows)]
             if let Some(controller_id) = open_rgb_id(id) {
@@ -167,6 +177,9 @@ fn merge_patch(saved: &mut DevicePatch, update: &DevicePatch) {
     }
     if update.lighting.is_some() {
         saved.lighting = update.lighting.clone();
+    }
+    if update.sidetone.is_some() {
+        saved.sidetone = update.sidetone;
     }
 }
 
@@ -228,7 +241,9 @@ mod tests {
             protocol: serra_devices::Protocol::Hid,
             dpi: Some(800),
             dpi_stages: None,
+            polling_rates: None,
             polling_hz: Some(1_000),
+            sidetone: None,
             lighting: None,
         };
         let present = Arc::new(Mutex::new(Some(device)));
@@ -266,7 +281,9 @@ mod tests {
             protocol: serra_devices::Protocol::Hid,
             dpi: Some(800),
             dpi_stages: None,
+            polling_rates: None,
             polling_hz: Some(1_000),
+            sidetone: None,
             lighting: None,
         });
         shell.refresh_and_rebind().unwrap();
@@ -299,6 +316,9 @@ mod tests {
             _id: &DeviceId,
             _lighting: Lighting,
         ) -> serra_devices::Result<()> {
+            Ok(())
+        }
+        fn set_sidetone(&mut self, _id: &DeviceId, _level: f32) -> serra_devices::Result<()> {
             Ok(())
         }
         fn subscribe(

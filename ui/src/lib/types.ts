@@ -194,6 +194,10 @@ export interface Device {
   dpi?: number;
   dpiStages?: number[];
   pollingHz?: number;
+  /** Polling rates the device accepts, highest first. */
+  pollingRates?: number[];
+  /** Headset sidetone (hear your own mic), 0..1. */
+  sidetone?: number;
   lighting?: { enabled: boolean; brightness: number; effect: "Static" | "Breathing" | "Wave" | "Off" };
 }
 
