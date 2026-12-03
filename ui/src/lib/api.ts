@@ -275,6 +275,9 @@ export interface UpdateInfo {
   version: string;
   notes: string | null;
 }
+/** The installed app's version (the shell's), or the UI package's in a browser. */
+export const appVersion = (): Promise<string> =>
+  inShell ? import("@tauri-apps/api/app").then((app) => app.getVersion()) : Promise.resolve("0.1.0 (preview)");
 /** `updates_check` — a newer signed release, or null when up to date. */
 export const checkForUpdate = (): Promise<UpdateInfo | null> => backend("updates_check", undefined, () => null, 600);
 /** `updates_install` — download, verify, install and restart. */

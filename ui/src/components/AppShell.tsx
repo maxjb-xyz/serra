@@ -3,6 +3,7 @@ import type { ReactNode } from "react";
 import { AsciiField } from "../canvas/AsciiField";
 import { Sidebar } from "./Sidebar";
 import { TitleBar } from "./TitleBar";
+import { Toasts } from "./Toasts";
 
 export function AppShell() {
   return (
@@ -15,6 +16,7 @@ export function AppShell() {
           <div className="mx-auto flex max-w-[1440px] flex-col gap-5 px-10 pt-8 pb-10"><Outlet /></div>
         </main>
       </div>
+      <Toasts />
     </div>
   );
 }
