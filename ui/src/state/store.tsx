@@ -1,3 +1,4 @@
+import { errorText, notify } from "../lib/notify";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import * as api from "../lib/api";
 import type {
@@ -93,7 +94,10 @@ export function useStore(): Store {
   return s;
 }
 
-const report = (e: unknown) => console.error("[serra] api error", e);
+const report = (e: unknown) => {
+  console.error("[serra] api error", e);
+  notify(errorText(e));
+};
 
 export function StoreProvider({ children, fallback }: { children: ReactNode; fallback?: ReactNode }) {
   const [data, setData] = useState<Data | null>(null);

@@ -28,7 +28,7 @@ export function TitleBar() {
         </svg>
         <span className="text-[13px] font-semibold tracking-[.3em]">SERRA</span>
       </div>
-      <SceneSwitcher scenes={store.scenes.scenes.map((scene) => scene.name)} active={active} onSelect={select} />
+      <SceneSwitcher scenes={store.scenes.scenes.map((scene) => scene.name)} active={active} onSelect={select} enabled={store.scenes.enabled} onToggle={() => store.toggleScenes(!store.scenes.enabled)} />
       <div className="no-drag flex justify-end gap-0.5">
         <WinBtn label="Minimize" onClick={() => shellWindow("minimize")}><Minus size={14} /></WinBtn>
         <WinBtn label="Maximize" onClick={() => shellWindow("toggleMaximize")}><Square size={12} /></WinBtn>
@@ -42,7 +42,7 @@ function WinBtn({ label, onClick, children }: { label: string; onClick: () => vo
   return <button type="button" aria-label={label} onClick={onClick} className="grid h-9 w-11 place-items-center rounded-lg text-fg-muted hover:bg-white/6 focus-visible:ring-2 focus-visible:ring-accent">{children}</button>;
 }
 
-function SceneSwitcher({ scenes, active, onSelect }: { scenes: string[]; active: string; onSelect: (scene: string) => void }) {
+function SceneSwitcher({ scenes, active, onSelect, enabled, onToggle }: { scenes: string[]; active: string; onSelect: (scene: string) => void; enabled: boolean; onToggle: () => void }) {
   const [open, setOpen] = useState(false);
   const box = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -59,7 +59,7 @@ function SceneSwitcher({ scenes, active, onSelect }: { scenes: string[]; active:
     <div ref={box} className="no-drag relative">
       <button type="button" aria-haspopup="listbox" aria-expanded={open} onClick={() => setOpen(!open)} className="flex h-[34px] items-center gap-2.5 rounded-[9px] border border-white/10 bg-white/3 pr-2.5 pl-2 hover:bg-white/6 focus-visible:ring-2 focus-visible:ring-accent">
         <span className={`grid size-[22px] place-items-center rounded-md ${active === NO_GAME ? "bg-white/6 text-fg-muted" : "bg-accent-soft text-accent"}`}><SceneIcon scene={active} size={14} /></span>
-        <span className="text-[13px] font-medium">{active}</span><ChevronDown size={14} className="text-fg-muted" />
+        <span className={`text-[13px] font-medium ${enabled ? "" : "text-fg-muted"}`}>{active}</span>{!enabled && <span className="font-mono text-[10px] tracking-wider text-fg-subtle uppercase">off</span>}<ChevronDown size={14} className="text-fg-muted" />
       </button>
       {open && <div role="listbox" aria-label="Game scene" className="absolute top-[42px] left-1/2 w-[260px] -translate-x-1/2 rounded-xl border border-white/10 bg-popover p-1.5 shadow-[0_20px_50px_rgba(0,0,0,.7)]">
         {all.map((scene) => {
@@ -68,6 +68,7 @@ function SceneSwitcher({ scenes, active, onSelect }: { scenes: string[]; active:
             <span className={scene === NO_GAME ? "text-fg-muted" : "text-accent"}><SceneIcon scene={scene} size={16} /></span><span className="flex-1">{scene}</span>{selected && <Check size={14} className="text-accent" />}
           </button>;
         })}
+        <div className="mt-1 flex items-center gap-2 border-t border-white/8 px-2.5 pt-2 pb-1 text-xs text-fg-muted"><span className="flex-1">{enabled ? "Scenes apply their saved settings" : "Scenes are off: picking one only marks it"}</span><button type="button" onClick={onToggle} className="rounded-md border border-white/10 px-2 py-1 font-mono text-[11px] text-fg hover:border-accent-line focus-visible:ring-2 focus-visible:ring-accent">{enabled ? "[turn off]" : "[turn on]"}</button></div>
       </div>}
     </div>
   );

@@ -181,7 +181,7 @@ export function Select({ className, children, tone, ...rest }: SelectHTMLAttribu
     <div className={cx("relative min-w-0", className)}>
       <select
         className={cx(
-          "h-7 w-full min-w-0 cursor-pointer appearance-none truncate rounded-md border bg-surface-2 pr-6 pl-2 text-2xs transition-colors duration-100 outline-none hover:border-muted/50 focus-visible:border-accent",
+          "h-7 w-full min-w-0 cursor-pointer appearance-none bg-none truncate rounded-md border bg-surface-2 pr-6 pl-2 text-2xs transition-colors duration-100 outline-none hover:border-muted/50 focus-visible:border-accent",
           tone === "danger" ? "border-danger/50 text-danger" : "border-border/60 text-text",
         )}
         {...rest}
@@ -239,3 +239,31 @@ export function BlockMeter({ level, color, cells = 26 }: { level: number; color:
   const on = Math.round(Math.max(0, Math.min(1, level)) * cells);
   return <div aria-hidden="true" className="overflow-hidden whitespace-nowrap font-mono text-xs leading-none tracking-[-1px]"><span style={{ color, textShadow: `0 0 8px ${color}` }}>{"▮".repeat(on)}</span><span className="text-[#24252a]">{"▮".repeat(cells - on)}</span></div>;
 }
+
+/** An empty list, drawn as a small ASCII box so it fits Serra's look. */
+export function EmptyState({ title, hint, art = DEFAULT_ART }: { title: string; hint: ReactNode; art?: string }) {
+  return (
+    <div className="flex flex-col items-center gap-3 px-6 py-10 text-center">
+      <pre aria-hidden="true" className="m-0 font-mono text-[11px] leading-[1.15] text-accent/70">{art}</pre>
+      <div className="font-medium">{title}</div>
+      <div className="max-w-md text-xs text-fg-muted">{hint}</div>
+    </div>
+  );
+}
+
+const DEFAULT_ART = String.raw`.-----------.
+|  . : . :  |
+|  : (  ) . |
+|  . : . :  |
+'-----------'`;
+
+export const CLIP_ART = String.raw`.---------------.
+| [>]  --:--:-- |
+|  . :: .  : .  |
+'---------------'`;
+
+export const DEVICE_ART = String.raw`   .-----.
+  /  |  \
+ |   o   |
+ |       |
+  '-----'`;

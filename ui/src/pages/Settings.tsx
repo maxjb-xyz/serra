@@ -1,5 +1,6 @@
 import { Check } from "lucide-react";
 import { useEffect, useState } from "react";
+import { appVersion } from "../lib/api";
 import { PageTitle } from "../components/AppShell";
 import { Panel, Segmented, Toggle } from "../components/ui";
 import { ACCENT_SWATCHES, isValidHex, loadAccent, saveAccent, saveBackgroundDensity } from "../theme/accent";
@@ -52,6 +53,8 @@ function EnginePanel() {
   </div></Panel>;
 }
 function AboutPanel() {
+  const [version, setVersion] = useState("");
+  useEffect(() => { appVersion().then(setVersion, () => setVersion("")); }, []);
   const [state, setState] = useState<"idle" | "checking" | "current" | "installing">("idle");
   const [update, setUpdate] = useState<UpdateInfo | null>(null);
   const [error, setError] = useState<string>();
@@ -66,7 +69,7 @@ function AboutPanel() {
     try { await installUpdate(); } catch (e) { setError(String(e)); setState("idle"); }
   };
   const button = "rounded-lg border border-accent-line bg-accent-soft px-3 py-2 text-xs text-accent focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-50";
-  return <Panel title="About"><div className="flex items-center gap-5 p-5"><div className="min-w-0 flex-1"><div className="font-semibold">Serra 0.1.0</div><div className="mt-1 text-xs text-fg-muted">{update ? `Serra ${update.version} is available.` : state === "current" ? "You're on the latest version." : "GPL-2.0-or-later"}</div>{error && <div className="mt-1 text-xs text-danger">{error}</div>}</div>
+  return <Panel title="About"><div className="flex items-center gap-5 p-5"><div className="min-w-0 flex-1"><div className="font-semibold">Serra {version || "(dev)"}</div><div className="mt-1 text-xs text-fg-muted">{update ? `Serra ${update.version} is available.` : state === "current" ? "You're on the latest version." : "GPL-2.0-or-later"}</div>{error && <div className="mt-1 text-xs text-danger">{error}</div>}</div>
     {update ? <button type="button" className={button} disabled={state === "installing"} onClick={install}>{state === "installing" ? "Installing…" : `Install ${update.version}`}</button> : <button type="button" className={button} disabled={state === "checking"} onClick={check}>{state === "checking" ? "Checking…" : "Check for updates"}</button>}
   </div></Panel>;
 }

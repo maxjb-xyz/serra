@@ -1,5 +1,6 @@
 import { ArrowUpRight, Download, FolderOpen, Headphones, Keyboard, Mouse, Volume2, VolumeX, type LucideIcon } from "lucide-react";
 import { Link } from "react-router";
+import { attempt, exportClipAndTell } from "../lib/notify";
 import { Meter } from "../canvas/Meter";
 import { PageTitle } from "../components/AppShell";
 import { AsciiThumb } from "../components/AsciiThumb";
@@ -29,17 +30,19 @@ export function Dashboard() {
       </div>
     </Panel>
     <Panel title="Recent clips" action={<More to="/clips">All clips</More>}>
+      {!store.clips.length && <p className="m-0 px-5 py-6 font-mono text-xs text-fg-muted">&gt; no clips yet. press <span className="text-fg">{store.buffer.hotkey}</span> in a game to save one_</p>}
       <div className="grid grid-cols-5 gap-4 px-5 pt-[18px] pb-5">
         {store.clips.slice(0, 5).map((clip, index) => <div key={clip.id} className="group flex min-w-0 flex-col gap-2.5">
-          <button type="button" className="text-left focus-visible:ring-2 focus-visible:ring-accent" aria-label={`Open ${clip.game ?? "Unknown game"} clip from ${timeAgo(clip.createdAt)}`} onClick={() => void api.openClip(clip.id)}><AsciiThumb seed={clip.thumbSeed} duration={timecode(clip.durationMs)} warm={index % 2 === 0} /></button>
+          <button type="button" className="text-left focus-visible:ring-2 focus-visible:ring-accent" aria-label={`Open ${clip.game ?? "Unknown game"} clip from ${timeAgo(clip.createdAt)}`} onClick={() => attempt(() => api.openClip(clip.id))}><AsciiThumb seed={clip.thumbSeed} duration={timecode(clip.durationMs)} warm={index % 2 === 0} /></button>
           <div className="flex items-center gap-1"><div className="flex min-w-0 flex-1 flex-col gap-0.5"><span className="truncate">{clip.game ?? "Unknown game"}</span><span className="text-xs text-fg-muted">{timeAgo(clip.createdAt)}</span></div>
-            <IconButton label="Export clip" onClick={() => void api.exportClip(clip.id, "Mp4")}><Download size={15} /></IconButton>
-            <IconButton label="Show in folder" onClick={() => void api.openClip(clip.id, true)}><FolderOpen size={15} /></IconButton>
+            <IconButton label="Export clip" onClick={() => void exportClipAndTell(() => api.exportClip(clip.id, "Mp4"))}><Download size={15} /></IconButton>
+            <IconButton label="Show in folder" onClick={() => attempt(() => api.openClip(clip.id, true))}><FolderOpen size={15} /></IconButton>
           </div>
         </div>)}
       </div>
     </Panel>
     <Panel title="Devices" action={<More to="/devices">Manage</More>}>
+      {!store.devices.length && <p className="m-0 px-5 py-6 font-mono text-xs text-fg-muted">&gt; no devices found. plug in a mouse, headset or RGB keyboard_</p>}
       <div className="grid grid-cols-3">
         {store.devices.slice(0, 3).map((device, index) => {
           const Icon = DEVICE_ICONS[device.kind];
