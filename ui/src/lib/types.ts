@@ -216,6 +216,8 @@ export interface Scene {
   gamePresetId: GamePresetId | null;
   /** Auto-apply when one of these games is detected. */
   autoGames: GameId[];
+  /** Saved settings per overridden pillar (opaque to the UI). A pillar without one is left alone. */
+  snapshots?: Partial<Record<Pillar, unknown>>;
 }
 
 export interface SceneState {
@@ -248,6 +250,23 @@ export interface HotkeyBinding {
 // ───────────────────────────── events ─────────────────────────────
 
 /** Backend → UI events (Tauri `emit` / `listen`). */
+// ───────────────────────────── audio engine setup (shell) ─────────────────────────────
+
+export interface EngineDevice {
+  id: string;
+  name: string;
+  /** Serra's audio engine is running on this output device. */
+  enabled: boolean;
+  /** Windows' "Audio enhancements" is off for this device, so it skips every effect. */
+  enhancementsOff: boolean;
+}
+
+export interface EngineStatus {
+  /** The engine setup tool ships with this install (false in dev builds). */
+  available: boolean;
+  devices: EngineDevice[];
+}
+
 export interface EventMap {
   /** Emitted when the mix changes from outside a direct control (preset/scene apply, auto-apply). */
   "mixer-changed": MixerState;
@@ -258,5 +277,7 @@ export interface EventMap {
   "game-preset-changed": ActiveGamePreset | null;
   "scene-changed": SceneState;
   "buffer-changed": BufferState;
+  /** Output devices changed; some may not have Serra's audio engine yet. */
+  "engine-status": EngineStatus;
 }
 export type EventName = keyof EventMap;

@@ -9,8 +9,10 @@ mod detect_state;
 mod devices_state;
 mod dto;
 mod engine;
+mod engine_setup;
 mod hotkeys_state;
 mod logging;
+mod openrgb_server;
 mod scenes_state;
 mod settings_state;
 mod state;
@@ -97,8 +99,10 @@ mod app {
                 tauri_plugin_autostart::MacosLauncher::LaunchAgent,
                 None,
             ))
+            .plugin(tauri_plugin_updater::Builder::new().build())
             .manage(MeterStreams::default())
             .manage(PerformanceState::default())
+            .manage(crate::openrgb_server::OpenRgbServer::default())
             .setup(|app| {
                 match crate::logging::init(&app.path().app_log_dir()?) {
                     Ok(guard) => {
@@ -118,13 +122,31 @@ mod app {
                 app.manage(Mutex::new(CaptureShell::new(make_capture_backend())));
                 #[cfg(windows)]
                 app.manage(Mutex::new(CaptureShell::new(make_capture_backend(app)?)));
+                app.state::<crate::openrgb_server::OpenRgbServer>().start(
+                    &crate::openrgb_server::bundled_exe(&app.path().resource_dir()?),
+                );
                 let (peripheral_tx, peripheral_rx) = mpsc::channel();
+                // The bundled OpenRGB server needs a few seconds to come up; refresh the device
+                // list then so RGB keyboards appear without the user doing anything.
+                let openrgb_tx = peripheral_tx.clone();
+                std::thread::spawn(move || {
+                    for delay in [4, 8] {
+                        std::thread::sleep(Duration::from_secs(delay));
+                        let _ = openrgb_tx.send(serra_devices::DeviceId::new("openrgb"));
+                    }
+                });
                 let mut devices = DevicesShell::new(make_devices_backend()?);
                 devices.subscribe(move |id| {
                     let _ = peripheral_tx.send(id);
                 })?;
                 app.manage(Mutex::new(devices));
-                app.manage(Mutex::new(ScenesShell::default()));
+                let scenes_path = app.path().app_config_dir()?.join("scenes.json");
+                let scenes = ScenesShell::load(scenes_path.clone()).unwrap_or_else(|error| {
+                    tracing::warn!("starting with default scenes: {error:#}");
+                    let _ = std::fs::rename(&scenes_path, scenes_path.with_extension("json.bad"));
+                    ScenesShell::load(scenes_path).unwrap_or_default()
+                });
+                app.manage(Mutex::new(scenes));
                 app.manage(Mutex::new(SettingsShell::load(
                     app.path().app_config_dir()?.join("settings.json"),
                 )?));
@@ -208,14 +230,24 @@ mod app {
                 commands::scenes_update,
                 commands::scenes_create,
                 commands::scenes_delete,
+                commands::scenes_capture,
+                commands::engine_status,
+                commands::engine_enable,
+                commands::updates_check,
+                commands::updates_install,
                 commands::settings_get,
                 commands::settings_set,
                 commands::hotkeys_list,
                 commands::hotkeys_set,
                 crate::performance::performance_configure,
             ])
-            .run(tauri::generate_context!())
-            .expect("error while running Serra");
+            .build(tauri::generate_context!())
+            .expect("error while building Serra")
+            .run(|app, event| {
+                if let tauri::RunEvent::Exit = event {
+                    app.state::<crate::openrgb_server::OpenRgbServer>().stop();
+                }
+            });
     }
 
     /// Re-enumerates endpoints after device add/remove/default changes and emits
@@ -240,6 +272,17 @@ mod app {
                             let _ = app.emit("endpoints-changed", endpoints);
                         }
                         Err(error) => tracing::warn!("endpoint refresh failed: {error:#}"),
+                    }
+                    // A newly connected output device won't have Serra's engine yet; tell the UI
+                    // so it can offer to turn it on.
+                    if let Ok(dir) = app.path().resource_dir() {
+                        match crate::engine_setup::status(&crate::engine_setup::setup_exe(&dir)) {
+                            Ok(status) if status.available => {
+                                let _ = app.emit("engine-status", status);
+                            }
+                            Ok(_) => {}
+                            Err(error) => tracing::warn!("engine status failed: {error:#}"),
+                        }
                     }
                 }
             })
@@ -284,6 +327,7 @@ mod app {
             .spawn(move || {
                 let mut game_pids = HashMap::new();
                 let mut foreground_pid = None;
+                let mut scene_game: Option<String> = None;
                 while let Ok(event) = changes.recv() {
                     let game_focused = matches!(
                         &event,
@@ -332,10 +376,39 @@ mod app {
                         }
                     };
                     let mut active = active;
+                    // A scene bound to the game takes over its Sound when it overrides Sound.
+                    let game_id = active.as_ref().map(|active| active.game.id.clone());
+                    let mut scene_owns_sound = false;
+                    if game_id != scene_game {
+                        scene_game.clone_from(&game_id);
+                        let scenes = app.state::<commands::ScenesState>();
+                        let result = match scenes.lock() {
+                            Ok(mut scenes) => scenes
+                                .follow_game(game_id.as_deref(), &mut commands::AppPillars(&app)),
+                            Err(_) => break,
+                        };
+                        match result {
+                            Ok(Some(state)) => {
+                                scene_owns_sound = state
+                                    .active
+                                    .as_ref()
+                                    .and_then(|id| state.scenes.iter().find(|s| &s.id == id))
+                                    .is_some_and(|scene| {
+                                        scene.overrides.contains(&serra_scenes::Pillar::Sound)
+                                    });
+                                let _ = app.emit("scene-changed", state);
+                            }
+                            Ok(None) => {}
+                            Err(error) => tracing::warn!("scene auto-switch failed: {error:#}"),
+                        }
+                    }
                     let auto_apply = match app.state::<commands::SettingsState>().lock() {
-                        Ok(settings) => settings
-                            .get()
-                            .should_auto_apply_game_preset(preset.is_some()),
+                        Ok(settings) => {
+                            !scene_owns_sound
+                                && settings
+                                    .get()
+                                    .should_auto_apply_game_preset(preset.is_some())
+                        }
                         Err(_) => break,
                     };
                     if auto_apply {
@@ -394,9 +467,14 @@ mod app {
                                 current.scenes.iter().position(|scene| &scene.id == active)
                             })
                             .map_or(0, |index| (index + 1) % current.scenes.len());
-                        if let Ok(state) = shell.set_active(Some(current.scenes[index].id.clone()))
-                        {
-                            let _ = app.emit("scene-changed", state);
+                        match shell.set_active(
+                            Some(current.scenes[index].id.clone()),
+                            &mut commands::AppPillars(app),
+                        ) {
+                            Ok(state) => {
+                                let _ = app.emit("scene-changed", state);
+                            }
+                            Err(error) => tracing::warn!("scene switch failed: {error:#}"),
                         }
                     }
                 }

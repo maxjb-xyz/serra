@@ -14,11 +14,30 @@ use crate::dto::{
 };
 use crate::engine::AudioEngine;
 use anyhow::{anyhow, bail, Result};
+use serde::{Deserialize, Serialize};
 use serra_audio::{
     self as audio, DeviceId, EqPreset, HrtfCatalog, Mixer, PerGamePreset, SpatialRenderer,
     SpatialSettings,
 };
 use std::collections::HashMap;
+
+/// The Sound settings a scene saves. Output devices stay as they are, since a saved device may be
+/// unplugged by the time the scene applies.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SoundScene {
+    pub channels: Vec<SavedChannel>,
+    pub spatial: SpatialMode,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SavedChannel {
+    pub channel: Channel,
+    pub level: f32,
+    pub muted: bool,
+    pub eq: EqProfile,
+}
 
 /// UI-contract state `serra-audio` does not model yet.
 #[derive(Debug)]
@@ -292,6 +311,55 @@ impl AudioShell {
         Ok(self.snapshot())
     }
 
+    // ───────────────────────────── scenes ─────────────────────────────
+
+    pub fn scene_snapshot(&self) -> SoundScene {
+        let state = self.snapshot();
+        SoundScene {
+            channels: state
+                .channels
+                .into_iter()
+                .map(|channel| SavedChannel {
+                    channel: channel.channel,
+                    level: channel.level,
+                    muted: channel.muted,
+                    eq: channel.eq,
+                })
+                .collect(),
+            spatial: state.spatial,
+        }
+    }
+
+    pub fn restore_scene(&mut self, scene: &SoundScene) -> Result<MixerState> {
+        for saved in &scene.channels {
+            if saved.eq.bands_db.len() != dto::EQ_BANDS_HZ.len() {
+                bail!(
+                    "saved EQ for {:?} has the wrong number of bands",
+                    saved.channel
+                );
+            }
+        }
+        self.commit(true, |s| {
+            for saved in &scene.channels {
+                let state = s.channels.entry(saved.channel.into()).or_default();
+                state.level = saved.level;
+                state.muted = saved.muted;
+            }
+        })?;
+        for saved in &scene.channels {
+            let key = audio::Channel::from(saved.channel);
+            self.set_channel_eq(key, graphic_to_preset("Scene", &saved.eq.bands_db))?;
+            let bypassed = self.stopgaps.eq_bypass.contains_key(&key);
+            if saved.eq.enabled == bypassed {
+                self.set_eq_enabled(saved.channel, saved.eq.enabled)?;
+            }
+        }
+        self.set_spatial(scene.spatial)?;
+        self.stopgaps.applied = None;
+        self.push_eq();
+        Ok(self.snapshot())
+    }
+
     // ───────────────────────────── helpers ─────────────────────────────
 
     /// Edits a copy of the mixer state, optionally pushes it to the backend, then commits.
@@ -464,6 +532,34 @@ mod tests {
         let chat = &log[2].channels[&audio::Channel::Chat];
         assert!(chat.muted);
         assert_eq!(chat.output_device, Some(DeviceId::new("out-speakers")));
+    }
+
+    #[test]
+    fn scene_snapshot_restores_levels_eq_and_spatial() {
+        let (mut shell, _) = shell(false);
+        shell.set_level(Channel::Chat, 0.4).unwrap();
+        shell.set_eq_band(Channel::Game, 2, 6.0).unwrap();
+        shell.set_eq_enabled(Channel::Media, false).unwrap();
+        shell.set_spatial(SpatialMode::WindowsSonic).unwrap();
+        let saved = shell.scene_snapshot();
+        let saved: SoundScene =
+            serde_json::from_value(serde_json::to_value(&saved).unwrap()).unwrap();
+
+        shell.set_level(Channel::Chat, 1.0).unwrap();
+        shell.reset_eq(Channel::Game).unwrap();
+        shell.set_eq_enabled(Channel::Media, true).unwrap();
+        shell.set_spatial(SpatialMode::Off).unwrap();
+
+        let state = shell.restore_scene(&saved).unwrap();
+        assert_eq!(shell.channel(Channel::Chat).level, 0.4);
+        assert!(!shell.channel(Channel::Media).eq.enabled);
+        assert_eq!(state.spatial, SpatialMode::WindowsSonic);
+        let restored = shell.channel(Channel::Game).eq.bands_db;
+        let expected = &saved.channels[0].eq.bands_db;
+        assert!(restored
+            .iter()
+            .zip(expected)
+            .all(|(a, b)| (a - b).abs() < 0.5));
     }
 
     #[test]

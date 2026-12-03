@@ -1,0 +1,175 @@
+name: Release
+
+# Builds Serra's Windows installer: the app, Serra's audio engine (APO + setup tool) and the
+# bundled OpenRGB server.
+#
+# - Pull requests that touch packaging build the installer as a check (unsigned, not published).
+# - Pushing a tag like v0.2.0 builds, signs (when configured) and publishes a GitHub release with
+#   the installer and the updater manifest (latest.json) that installed copies of Serra check.
+#
+# Optional repository configuration (the build works without it, just unsigned and without
+# in-app updates):
+# - secret TAURI_SIGNING_PRIVATE_KEY (+ TAURI_SIGNING_PRIVATE_KEY_PASSWORD) and variable
+#   SERRA_UPDATER_PUBKEY: the updater key pair from `npx @tauri-apps/cli signer generate`.
+# - secret SIGNPATH_API_TOKEN and variable SIGNPATH_ORGANIZATION_ID: free code signing for open
+#   source projects through SignPath Foundation. See docs/releasing.md.
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+  pull_request:
+    branches: [main]
+    paths:
+      - ".github/workflows/release.yml"
+      - "src-tauri/tauri*.json"
+      - "src-tauri/installer/**"
+      - "crates/serra-apo/**"
+
+permissions:
+  contents: write
+
+env:
+  OPENRGB_TAG: release_1.1
+
+jobs:
+  windows:
+    name: Windows installer
+    runs-on: windows-latest
+    env:
+      PUBLISH: ${{ startsWith(github.ref, 'refs/tags/v') }}
+      SERRA_UPDATER_PUBKEY: ${{ vars.SERRA_UPDATER_PUBKEY }}
+      TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+      TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: "npm"
+          cache-dependency-path: ui/package-lock.json
+      - name: install UI dependencies
+        working-directory: ui
+        run: npm ci
+
+      - name: check the tag matches the app version
+        if: env.PUBLISH == 'true'
+        shell: pwsh
+        run: |
+          $version = (Get-Content src-tauri/tauri.conf.json | ConvertFrom-Json).version
+          if ("v$version" -ne "${{ github.ref_name }}") {
+            throw "tag ${{ github.ref_name }} doesn't match tauri.conf.json version $version"
+          }
+
+      - name: build the audio engine
+        shell: pwsh
+        run: |
+          cargo build --release -p serra-apo
+          New-Item -ItemType Directory -Force src-tauri/target/engine | Out-Null
+          Copy-Item target/release/serra_apo.dll, target/release/serra-engine-setup.exe src-tauri/target/engine/
+
+      - name: download OpenRGB
+        shell: pwsh
+        run: |
+          $release = Invoke-RestMethod "https://codeberg.org/api/v1/repos/OpenRGB/OpenRGB/releases/tags/$env:OPENRGB_TAG"
+          $pattern = '(?i)windows.*(64|x64|amd64).*\.zip$'
+          $url = ($release.assets | Where-Object { $_.name -match $pattern } | Select-Object -First 1).browser_download_url
+          if (-not $url) {
+            $url = [regex]::Matches($release.body, 'https?://[^\s\)\]"]+') |
+              ForEach-Object Value | Where-Object { $_ -match $pattern } | Select-Object -First 1
+          }
+          if (-not $url) {
+            $names = ($release.assets | ForEach-Object name) -join ', '
+            throw "no Windows 64-bit zip in OpenRGB $env:OPENRGB_TAG (assets: $names)"
+          }
+          Write-Host "OpenRGB: $url"
+          Invoke-WebRequest $url -OutFile openrgb.zip
+          Expand-Archive openrgb.zip -DestinationPath openrgb-unpacked
+          $exe = Get-ChildItem openrgb-unpacked -Recurse -Filter OpenRGB.exe | Select-Object -First 1
+          if (-not $exe) { throw "OpenRGB.exe not found in $url" }
+          New-Item -ItemType Directory -Force src-tauri/target/openrgb | Out-Null
+          Copy-Item "$($exe.DirectoryName)/*" src-tauri/target/openrgb/ -Recurse
+          # OpenRGB is GPL-2.0 like Serra; ship where its source lives next to the binary.
+          Set-Content src-tauri/target/openrgb/SOURCE.txt "OpenRGB $env:OPENRGB_TAG, GPL-2.0. Source: https://codeberg.org/OpenRGB/OpenRGB/src/tag/$env:OPENRGB_TAG"
+
+      - name: updater settings
+        shell: pwsh
+        run: |
+          $config = Get-Content src-tauri/tauri.release.conf.json | ConvertFrom-Json
+          if ($env:TAURI_SIGNING_PRIVATE_KEY -and $env:SERRA_UPDATER_PUBKEY) {
+            $config.bundle | Add-Member -NotePropertyName createUpdaterArtifacts -NotePropertyValue $true
+            $config | Add-Member -NotePropertyName plugins -NotePropertyValue @{ updater = @{ pubkey = $env:SERRA_UPDATER_PUBKEY } }
+            "UPDATER=true" >> $env:GITHUB_ENV
+          } else {
+            Write-Host "No updater key configured; building without update artifacts."
+            "SERRA_UPDATER_PUBKEY=" >> $env:GITHUB_ENV
+          }
+          $config | ConvertTo-Json -Depth 10 | Set-Content src-tauri/tauri.release.conf.json
+
+      - name: build the installer
+        run: npx --yes @tauri-apps/cli@2 build --config src-tauri/tauri.release.conf.json
+
+      - name: collect the installer
+        id: installer
+        shell: pwsh
+        run: |
+          $setup = Get-ChildItem target/release/bundle/nsis -Filter *-setup.exe | Select-Object -First 1
+          New-Item -ItemType Directory -Force dist | Out-Null
+          Copy-Item $setup.FullName dist/
+          "name=$($setup.Name)" >> $env:GITHUB_OUTPUT
+
+      - name: upload unsigned installer
+        id: unsigned
+        uses: actions/upload-artifact@v4
+        with:
+          name: serra-installer-unsigned
+          path: dist/${{ steps.installer.outputs.name }}
+
+      - name: sign with SignPath
+        if: env.PUBLISH == 'true' && vars.SIGNPATH_ORGANIZATION_ID != ''
+        uses: signpath/github-action-submit-signing-request@v1
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: serra
+          signing-policy-slug: release-signing
+          artifact-configuration-slug: installer
+          github-artifact-id: ${{ steps.unsigned.outputs.artifact-id }}
+          wait-for-completion: true
+          output-artifact-directory: dist
+
+      - name: updater signature and manifest
+        if: env.UPDATER == 'true'
+        shell: pwsh
+        run: |
+          $name = "${{ steps.installer.outputs.name }}"
+          # Sign the final (possibly Authenticode-signed) file, since signing changes its bytes.
+          npx --yes @tauri-apps/cli@2 signer sign "dist/$name"
+          $version = (Get-Content src-tauri/tauri.conf.json | ConvertFrom-Json).version
+          $manifest = @{
+            version  = $version
+            notes    = "See https://github.com/${{ github.repository }}/releases/tag/v$version"
+            pub_date = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
+            platforms = @{
+              "windows-x86_64" = @{
+                signature = (Get-Content "dist/$name.sig" -Raw).Trim()
+                url = "https://github.com/${{ github.repository }}/releases/download/v$version/$name"
+              }
+            }
+          }
+          $manifest | ConvertTo-Json -Depth 5 | Set-Content dist/latest.json
+
+      - name: upload installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: serra-installer
+          path: dist/
+
+      - name: publish the release
+        if: env.PUBLISH == 'true'
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*
+          generate_release_notes: true

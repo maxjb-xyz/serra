@@ -55,6 +55,15 @@ pub struct BufferPatch {
     pub save_path: Option<PathBuf>,
 }
 
+/// The Clips settings a scene saves. The hotkey and save folder stay global.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ClipsScene {
+    pub armed: bool,
+    pub length_secs: u32,
+    pub encoder: Encoder,
+}
+
 pub struct CaptureShell {
     backend: Box<dyn CaptureBackend + Send>,
     hotkey: String,
@@ -142,6 +151,24 @@ impl CaptureShell {
         }
         Ok(self.buffer_state())
     }
+
+    pub fn scene_snapshot(&self) -> ClipsScene {
+        let state = self.buffer_state();
+        ClipsScene {
+            armed: state.armed,
+            length_secs: state.length_secs,
+            encoder: state.encoder,
+        }
+    }
+
+    pub fn restore_scene(&mut self, scene: &ClipsScene) -> Result<BufferState> {
+        self.set_buffer(BufferPatch {
+            armed: Some(scene.armed),
+            length_secs: Some(scene.length_secs),
+            encoder: Some(scene.encoder),
+            ..BufferPatch::default()
+        })
+    }
 }
 
 #[cfg(test)]
@@ -163,5 +190,19 @@ mod tests {
         assert_eq!(state.length_secs, 45);
         let clip = shell.save_clip(ClipTrigger::Manual).unwrap();
         assert_eq!(shell.list_clips().unwrap(), vec![clip]);
+    }
+
+    #[test]
+    fn scene_snapshot_round_trips() {
+        let mut shell = CaptureShell::new(MockCaptureBackend::default());
+        let saved = ClipsScene {
+            armed: true,
+            length_secs: 90,
+            encoder: shell.buffer_state().encoder,
+        };
+        shell.restore_scene(&saved).unwrap();
+        assert_eq!(shell.scene_snapshot(), saved);
+        let value = serde_json::to_value(&saved).unwrap();
+        assert_eq!(serde_json::from_value::<ClipsScene>(value).unwrap(), saved);
     }
 }

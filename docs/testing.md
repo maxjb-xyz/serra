@@ -22,7 +22,7 @@ Reference hardware: a Razer headset, a HyperX keyboard and a Logitech mouse.
 
 ### Audio engine (Phase 2)
 
-Build it with `cargo build --release -p serra-apo`, then from an **admin** terminal run `target\release\serra-engine-setup.exe install`. Audio cuts out for a second while Windows Audio restarts.
+The installer sets this up. For a dev build, run `cargo build --release -p serra-apo`, then from an **admin** terminal run `target\release\serra-engine-setup.exe install`. Audio cuts out for a second while Windows Audio restarts (only when something changed, so running it again is harmless).
 
 - [ ] `serra-engine-setup status` lists each output device as `enabled`, with any vendor effects (Realtek/Dolby/THX) still in its chain after Serra's.
 - [ ] With Serra closed, everything sounds exactly as before (the engine passes audio through untouched).
@@ -65,4 +65,23 @@ Build it with `cargo build --release -p serra-apo`, then from an **admin** termi
 - [ ] G502 Lightspeed only: battery shows and changes over time; it shows "Wireless".
 - [ ] Unplug/replug the mouse (or receiver): it disappears and comes back with no restart.
 - [ ] **BlackShark V2 (wired, via its USB sound card):** listed as a headset with a Sidetone slider. Talking with the slider up, you hear yourself in the headset with no delay; at 0 you don't. The Sound settings → BlackShark → Properties → Levels → "Microphone" slider moves with it.
-- [ ] **HyperX Alloy Origins:** with OpenRGB running in server mode (`OpenRGB.exe --server`), it's listed with Lighting on/off and brightness, and both change the keyboard. (Serra will bundle and start OpenRGB itself in Phase 5.)
+- [ ] **HyperX Alloy Origins:** with the installed Serra (which ships OpenRGB and starts it in the background), the keyboard appears within ~10 s of launch with Lighting on/off and brightness, and both change the keyboard. In a dev build, run `OpenRGB.exe --server` yourself first.
+- [ ] If you already run OpenRGB with its SDK server on, Serra uses that one and doesn't start a second copy.
+- [ ] Quitting Serra stops the OpenRGB it started (no `OpenRGB.exe` left in Task Manager).
+
+## Scenes (Phase 5)
+
+- [ ] Turn **Scenes** on (top right of the Scenes page). Pick a scene, include Sound and Devices, set some levels/EQ and a DPI, and press **Save current settings**. Change those settings, then set the scene active: everything goes back to what was saved.
+- [ ] A scene with Clips included restores the replay buffer on/off, length and encoder.
+- [ ] Bind a scene to a game ("Switch to this scene when playing"), launch the game: Serra switches to it. Quit the game: it goes back to Desktop. A scene picked by hand isn't replaced when no game runs.
+- [ ] Unplug the mouse, then activate a scene that changes its DPI: the scene still applies (the mouse gets the DPI when it's plugged back in).
+- [ ] Scenes and their saved settings survive restarting Serra.
+- [ ] The Switch scene hotkey cycles scenes and applies them.
+
+## Installer and updates (Phase 5)
+
+- [ ] Run the installer from the latest Release workflow run (artifact `serra-installer`). It asks for admin rights once, and its log shows "Setting up Serra's audio engine..." with each output device enabled.
+- [ ] After install, EQ works with no manual setup, and Settings → Audio engine shows every output device `[on ]`.
+- [ ] Plug in a new USB headset or dock: Settings → Audio engine shows it `[off]`; **Turn on** asks for admin rights, then shows it `[on ]`, and EQ works on it.
+- [ ] Uninstalling Serra removes the engine (`serra-engine-setup status` from the build folder shows no device enabled) and audio still works.
+- [ ] Once updates are configured (see [releasing.md](releasing.md)): Settings → About → **Check for updates** finds a newer release, and **Install** updates and restarts Serra.

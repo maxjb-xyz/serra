@@ -39,6 +39,7 @@ import type {
   SceneState,
   Settings,
   SpatialMode,
+  EngineStatus,
 } from "./types";
 
 export type * from "./types";
@@ -224,6 +225,9 @@ export const updateScene = (id: SceneId, patch: Partial<Scene>): Promise<SceneSt
 /** `scenes_create` */
 export const createScene = (name: string): Promise<SceneState> =>
   backend("scenes_create", { name }, () => mock.createScene(name));
+/** `scenes_capture` — save the current settings of the pillars a scene overrides into it. */
+export const captureScene = (id: SceneId): Promise<SceneState> =>
+  backend("scenes_capture", { id }, () => mock.captureScene(id));
 /** `scenes_delete` */
 export const deleteScene = (id: SceneId): Promise<SceneState> =>
   backend("scenes_delete", { id }, () => mock.deleteScene(id));
@@ -258,6 +262,24 @@ export const setHotkey = (id: HotkeyBinding["id"], combo: string): Promise<Hotke
 export const configurePerformance = (settings: Pick<Settings, "minimizeToTrayInGame" | "holdNotificationsInGame" | "showTrayPill">): Promise<void> =>
   inShell ? invoke("performance_configure", { settings }) : Promise.resolve();
 
+// ───────────────────────────── Audio engine setup (shell) ─────────────────────────────
+
+/** `engine_status` — which output devices have Serra's audio engine. */
+export const getEngineStatus = (): Promise<EngineStatus> => backend("engine_status", undefined, mock.getEngineStatus);
+/** `engine_enable` — turn the engine on for devices without it (Windows shows an admin prompt). */
+export const enableEngine = (): Promise<EngineStatus> => backend("engine_enable", undefined, mock.enableEngine, 900);
+
+// ───────────────────────────── Updates (shell) ─────────────────────────────
+
+export interface UpdateInfo {
+  version: string;
+  notes: string | null;
+}
+/** `updates_check` — a newer signed release, or null when up to date. */
+export const checkForUpdate = (): Promise<UpdateInfo | null> => backend("updates_check", undefined, () => null, 600);
+/** `updates_install` — download, verify, install and restart. */
+export const installUpdate = (): Promise<void> => backend("updates_install", undefined, () => undefined, 900);
+
 // ───────────────────────────── Events ─────────────────────────────
 
 /** Events the Rust shell emits today. The rest still come from the mock. */
@@ -269,6 +291,7 @@ const SHELL_EVENTS: ReadonlySet<EventName> = new Set<EventName>([
   "devices-changed",
   "game-preset-changed",
   "scene-changed",
+  "engine-status",
 ]);
 
 /** Backend → UI events: `listen()` for shell-emitted events, the mock bus for the rest. */

@@ -434,7 +434,9 @@ pub fn scenes_toggle(
     shell: State<'_, ScenesState>,
     enabled: Option<bool>,
 ) -> CmdResult<serra_scenes::SceneState> {
-    let state = lock_scenes(&shell)?.toggle(enabled);
+    let state = lock_scenes(&shell)?
+        .toggle(enabled, &mut AppPillars(&app))
+        .map_err(err)?;
     emit_event(&app, "scene-changed", &state);
     Ok(state)
 }
@@ -445,9 +447,116 @@ pub fn scenes_set_active(
     shell: State<'_, ScenesState>,
     id: Option<serra_scenes::SceneId>,
 ) -> CmdResult<serra_scenes::SceneState> {
-    let state = lock_scenes(&shell)?.set_active(id).map_err(err)?;
+    let state = lock_scenes(&shell)?
+        .set_active(id, &mut AppPillars(&app))
+        .map_err(err)?;
     emit_event(&app, "scene-changed", &state);
     Ok(state)
+}
+
+/// Saves the current settings of the pillars a scene overrides into it.
+#[tauri::command]
+pub fn scenes_capture(
+    app: AppHandle,
+    shell: State<'_, ScenesState>,
+    id: serra_scenes::SceneId,
+) -> CmdResult<serra_scenes::SceneState> {
+    let state = lock_scenes(&shell)?
+        .capture(id, &mut AppPillars(&app))
+        .map_err(err)?;
+    emit_event(&app, "scene-changed", &state);
+    Ok(state)
+}
+
+/// The live pillars a scene applies through. Each call locks only the one pillar it touches, and
+/// never the scenes state, so it is safe to use while the scenes state is locked.
+pub struct AppPillars<'a>(pub &'a AppHandle);
+
+impl serra_scenes::ScenePillars for AppPillars<'_> {
+    fn capture(&mut self, pillar: serra_scenes::Pillar) -> anyhow::Result<serde_json::Value> {
+        use serra_scenes::Pillar;
+        let app = self.0;
+        let poisoned = || anyhow::anyhow!("{pillar:?} state is poisoned");
+        Ok(match pillar {
+            Pillar::Sound => serde_json::to_value(
+                app.state::<Shell>()
+                    .lock()
+                    .map_err(|_| poisoned())?
+                    .scene_snapshot(),
+            )?,
+            Pillar::Clips => serde_json::to_value(
+                app.state::<CaptureState>()
+                    .lock()
+                    .map_err(|_| poisoned())?
+                    .scene_snapshot(),
+            )?,
+            Pillar::Devices => serde_json::to_value(
+                app.state::<DevicesState>()
+                    .lock()
+                    .map_err(|_| poisoned())?
+                    .scene_snapshot()?,
+            )?,
+        })
+    }
+
+    fn restore(
+        &mut self,
+        pillar: serra_scenes::Pillar,
+        snapshot: &serde_json::Value,
+    ) -> anyhow::Result<()> {
+        use serra_scenes::Pillar;
+        let app = self.0;
+        let poisoned = || anyhow::anyhow!("{pillar:?} state is poisoned");
+        match pillar {
+            Pillar::Sound => {
+                let scene: crate::state::SoundScene = serde_json::from_value(snapshot.clone())?;
+                let mixer = app
+                    .state::<Shell>()
+                    .lock()
+                    .map_err(|_| poisoned())?
+                    .restore_scene(&scene)?;
+                emit_mixer_changed(app, &mixer);
+            }
+            Pillar::Clips => {
+                let scene: crate::capture_state::ClipsScene =
+                    serde_json::from_value(snapshot.clone())?;
+                let buffer = app
+                    .state::<CaptureState>()
+                    .lock()
+                    .map_err(|_| poisoned())?
+                    .restore_scene(&scene)?;
+                emit_event(app, "buffer-changed", &buffer);
+            }
+            Pillar::Devices => {
+                let scene: crate::devices_state::DevicesScene =
+                    serde_json::from_value(snapshot.clone())?;
+                let devices = app
+                    .state::<DevicesState>()
+                    .lock()
+                    .map_err(|_| poisoned())?
+                    .restore_scene(&scene)?;
+                emit_event(app, "devices-changed", &devices);
+            }
+        }
+        Ok(())
+    }
+
+    fn apply_game_preset(&mut self, preset_id: &str) -> anyhow::Result<()> {
+        let app = self.0;
+        let preset = app
+            .state::<DetectState>()
+            .lock()
+            .map_err(|_| anyhow::anyhow!("detect state is poisoned"))?
+            .game_preset(preset_id)?
+            .ok_or_else(|| anyhow::anyhow!("unknown game preset {preset_id}"))?;
+        let mixer = app
+            .state::<Shell>()
+            .lock()
+            .map_err(|_| anyhow::anyhow!("audio state is poisoned"))?
+            .apply_game_preset(preset)?;
+        emit_mixer_changed(app, &mixer);
+        Ok(())
+    }
 }
 
 #[tauri::command]
@@ -468,7 +577,7 @@ pub fn scenes_create(
     shell: State<'_, ScenesState>,
     name: String,
 ) -> CmdResult<serra_scenes::SceneState> {
-    let state = lock_scenes(&shell)?.create(name);
+    let state = lock_scenes(&shell)?.create(name).map_err(err)?;
     emit_event(&app, "scene-changed", &state);
     Ok(state)
 }
@@ -482,6 +591,87 @@ pub fn scenes_delete(
     let state = lock_scenes(&shell)?.delete(id).map_err(err)?;
     emit_event(&app, "scene-changed", &state);
     Ok(state)
+}
+
+// ───────────────────────────── audio engine setup ─────────────────────────────
+
+fn engine_exe(app: &AppHandle) -> CmdResult<std::path::PathBuf> {
+    app.path()
+        .resource_dir()
+        .map(|dir| crate::engine_setup::setup_exe(&dir))
+        .map_err(|error| error.to_string())
+}
+
+/// Which output devices have Serra's audio engine.
+#[tauri::command]
+pub async fn engine_status(app: AppHandle) -> CmdResult<crate::engine_setup::EngineStatus> {
+    let exe = engine_exe(&app)?;
+    tauri::async_runtime::spawn_blocking(move || crate::engine_setup::status(&exe))
+        .await
+        .map_err(|error| error.to_string())?
+        .map_err(err)
+}
+
+/// Turns the engine on for every output device that lacks it, through a Windows admin prompt.
+#[tauri::command]
+pub async fn engine_enable(app: AppHandle) -> CmdResult<crate::engine_setup::EngineStatus> {
+    let exe = engine_exe(&app)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        crate::engine_setup::enable(&exe)?;
+        crate::engine_setup::status(&exe)
+    })
+    .await
+    .map_err(|error| error.to_string())?
+    .map_err(err)
+}
+
+// ───────────────────────────── updates ─────────────────────────────
+
+/// Release builds embed the updater's public key (see .github/workflows/release.yml). Dev builds
+/// don't, so they never offer an update they couldn't verify.
+const UPDATER_PUBKEY: Option<&str> = option_env!("SERRA_UPDATER_PUBKEY");
+
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateInfo {
+    pub version: String,
+    pub notes: Option<String>,
+}
+
+async fn find_update(app: &AppHandle) -> Result<Option<tauri_plugin_updater::Update>, String> {
+    use tauri_plugin_updater::UpdaterExt;
+    let Some(pubkey) = UPDATER_PUBKEY.filter(|key| !key.is_empty()) else {
+        return Err("updates aren't set up in this build".into());
+    };
+    app.updater_builder()
+        .pubkey(pubkey)
+        .build()
+        .map_err(|error| error.to_string())?
+        .check()
+        .await
+        .map_err(|error| error.to_string())
+}
+
+/// Looks for a newer signed release on GitHub.
+#[tauri::command]
+pub async fn updates_check(app: AppHandle) -> CmdResult<Option<UpdateInfo>> {
+    Ok(find_update(&app).await?.map(|update| UpdateInfo {
+        version: update.version.clone(),
+        notes: update.body.clone(),
+    }))
+}
+
+/// Downloads, verifies and installs the newer release, then restarts Serra.
+#[tauri::command]
+pub async fn updates_install(app: AppHandle) -> CmdResult<()> {
+    let update = find_update(&app)
+        .await?
+        .ok_or_else(|| "Serra is up to date".to_owned())?;
+    update
+        .download_and_install(|_, _| {}, || {})
+        .await
+        .map_err(|error| error.to_string())?;
+    app.restart()
 }
 
 // ───────────────────────────── settings ─────────────────────────────

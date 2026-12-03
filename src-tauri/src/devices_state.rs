@@ -1,6 +1,6 @@
 //! Peripheral state behind the device IPC commands.
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serra_devices::{Device, DeviceBackend, DeviceId, Lighting};
 use std::collections::{HashMap, HashSet};
 
@@ -43,7 +43,7 @@ impl<T: DeviceBackend + Send> DeviceDriver for T {
 }
 
 /// Writable members of the UI's `Partial<Device>` payload.
-#[derive(Debug, Clone, Default, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DevicePatch {
     pub dpi: Option<u32>,
@@ -52,12 +52,30 @@ pub struct DevicePatch {
     pub sidetone: Option<f32>,
 }
 
+/// The Devices settings a scene saves: each device's writable controls, by stable id.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DevicesScene {
+    pub devices: Vec<SavedDevice>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SavedDevice {
+    pub id: DeviceId,
+    pub controls: DevicePatch,
+}
+
 pub struct DevicesShell {
     driver: Box<dyn DeviceDriver>,
     remembered: HashMap<DeviceId, DevicePatch>,
     present: HashSet<DeviceId>,
     #[cfg(windows)]
     open_rgb: Option<serra_devices::OpenRgbClient>,
+    /// When to try reaching the OpenRGB server again. Serra starts its bundled copy at launch and
+    /// the server takes a few seconds to come up, and it may be restarted later.
+    #[cfg(windows)]
+    open_rgb_retry: std::time::Instant,
 }
 
 impl DevicesShell {
@@ -69,7 +87,21 @@ impl DevicesShell {
             #[cfg(windows)]
             open_rgb: serra_devices::OpenRgbClient::connect(serra_devices::DEFAULT_OPENRGB_ADDRESS)
                 .ok(),
+            #[cfg(windows)]
+            open_rgb_retry: std::time::Instant::now(),
         }
+    }
+
+    /// Connects to OpenRGB if we aren't connected, at most every few seconds.
+    #[cfg(windows)]
+    fn ensure_open_rgb(&mut self) {
+        let now = std::time::Instant::now();
+        if self.open_rgb.is_some() || now < self.open_rgb_retry {
+            return;
+        }
+        self.open_rgb_retry = now + std::time::Duration::from_secs(5);
+        self.open_rgb =
+            serra_devices::OpenRgbClient::connect(serra_devices::DEFAULT_OPENRGB_ADDRESS).ok();
     }
 
     pub fn subscribe(
@@ -82,32 +114,44 @@ impl DevicesShell {
     pub fn list(&mut self) -> serra_devices::Result<Vec<Device>> {
         let mut devices = self.driver.list_devices()?;
         #[cfg(windows)]
-        if let Some(client) = &mut self.open_rgb {
-            devices.extend(
-                client
-                    .enumerate_controllers()?
-                    .into_iter()
-                    .map(|controller| Device {
-                        id: DeviceId::new(format!("openrgb:{}", controller.id)),
-                        name: controller.name,
-                        vendor: controller.vendor,
-                        kind: open_rgb_kind(controller.device_type),
-                        connection: serra_devices::Connection::Wired,
-                        battery: None,
-                        charging: false,
-                        protocol: serra_devices::Protocol::OpenRgb,
-                        dpi: None,
-                        dpi_stages: None,
-                        polling_rates: None,
-                        polling_hz: None,
-                        sidetone: None,
-                        lighting: Some(Lighting {
-                            enabled: true,
-                            brightness: 1.0,
-                            effect: serra_devices::LightingEffect::Static,
-                        }),
-                    }),
-            );
+        self.ensure_open_rgb();
+        #[cfg(windows)]
+        let controllers = match self
+            .open_rgb
+            .as_mut()
+            .map(|client| client.enumerate_controllers())
+        {
+            Some(Ok(controllers)) => controllers,
+            Some(Err(error)) => {
+                // The server went away; keep the other devices and reconnect later.
+                tracing::warn!("OpenRGB disconnected: {error}");
+                self.open_rgb = None;
+                Vec::new()
+            }
+            None => Vec::new(),
+        };
+        #[cfg(windows)]
+        {
+            devices.extend(controllers.into_iter().map(|controller| Device {
+                id: DeviceId::new(format!("openrgb:{}", controller.id)),
+                name: controller.name,
+                vendor: controller.vendor,
+                kind: open_rgb_kind(controller.device_type),
+                connection: serra_devices::Connection::Wired,
+                battery: None,
+                charging: false,
+                protocol: serra_devices::Protocol::OpenRgb,
+                dpi: None,
+                dpi_stages: None,
+                polling_rates: None,
+                polling_hz: None,
+                sidetone: None,
+                lighting: Some(Lighting {
+                    enabled: true,
+                    brightness: 1.0,
+                    effect: serra_devices::LightingEffect::Static,
+                }),
+            }));
         }
         devices.sort_by(|left, right| left.id.0.cmp(&right.id.0));
         self.present = devices.iter().map(|device| device.id.clone()).collect();
@@ -138,6 +182,50 @@ impl DevicesShell {
             .entry(id)
             .and_modify(|saved| merge_patch(saved, &patch))
             .or_insert(patch);
+        self.list()
+    }
+
+    /// Reads every connected device's controls. OpenRGB can't report lighting back, so lighting is
+    /// only saved once Serra has set it.
+    pub fn scene_snapshot(&mut self) -> serra_devices::Result<DevicesScene> {
+        let devices = self.list()?;
+        Ok(DevicesScene {
+            devices: devices
+                .into_iter()
+                .map(|device| {
+                    let remembered = self.remembered.get(&device.id);
+                    let lighting = if device.protocol == serra_devices::Protocol::OpenRgb {
+                        remembered.and_then(|patch| patch.lighting.clone())
+                    } else {
+                        device.lighting
+                    };
+                    SavedDevice {
+                        controls: DevicePatch {
+                            dpi: device.dpi,
+                            polling_hz: device.polling_hz,
+                            lighting,
+                            sidetone: device.sidetone,
+                        },
+                        id: device.id,
+                    }
+                })
+                .collect(),
+        })
+    }
+
+    /// Applies saved controls to the devices that are connected now. Devices that aren't are
+    /// remembered and get the controls when they reconnect.
+    pub fn restore_scene(&mut self, scene: &DevicesScene) -> serra_devices::Result<Vec<Device>> {
+        self.list()?;
+        for saved in &scene.devices {
+            if self.present.contains(&saved.id) {
+                self.apply_patch(&saved.id, &saved.controls)?;
+            }
+            self.remembered
+                .entry(saved.id.clone())
+                .and_modify(|current| merge_patch(current, &saved.controls))
+                .or_insert_with(|| saved.controls.clone());
+        }
         self.list()
     }
 
@@ -327,5 +415,39 @@ mod tests {
         ) -> serra_devices::Result<()> {
             Ok(())
         }
+    }
+
+    #[test]
+    fn scene_snapshot_restores_controls() {
+        let mut shell = DevicesShell::new(serra_devices::MockDeviceBackend::default());
+        let mouse = DeviceId::new("mock-mouse");
+        shell
+            .update(
+                mouse.clone(),
+                DevicePatch {
+                    dpi: Some(3_200),
+                    ..DevicePatch::default()
+                },
+            )
+            .unwrap();
+        let saved = shell.scene_snapshot().unwrap();
+        let value = serde_json::to_value(&saved).unwrap();
+        let saved: DevicesScene = serde_json::from_value(value).unwrap();
+        shell
+            .update(
+                mouse.clone(),
+                DevicePatch {
+                    dpi: Some(800),
+                    ..DevicePatch::default()
+                },
+            )
+            .unwrap();
+        let devices = shell.restore_scene(&saved).unwrap();
+        let dpi = devices
+            .iter()
+            .find(|device| device.id == mouse)
+            .unwrap()
+            .dpi;
+        assert_eq!(dpi, Some(3_200));
     }
 }

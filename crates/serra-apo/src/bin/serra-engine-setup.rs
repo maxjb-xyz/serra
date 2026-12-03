@@ -5,7 +5,11 @@
 //!                                active output device, restart Windows Audio
 //! serra-engine-setup uninstall   undo all of that
 //! serra-engine-setup status      show which output devices have Serra's engine enabled
+//!                                (`status --json` prints one JSON array, for the Serra app)
 //! ```
+//!
+//! `install` is safe to run again, for example after plugging in a new headset: it only enables
+//! devices that don't have the engine yet, and only restarts Windows Audio if something changed.
 //!
 //! Enabling works through the endpoint's "composite" stream-effect list, the mechanism Windows
 //! uses to chain several stream effects. Serra's APO goes first and whatever the device already
@@ -24,7 +28,7 @@ fn main() {
     let result = match command.as_str() {
         "install" => setup::install(),
         "uninstall" => setup::uninstall(),
-        "status" => setup::status(),
+        "status" => setup::status(std::env::args().any(|arg| arg == "--json")),
         _ => {
             eprintln!("usage: serra-engine-setup install|uninstall|status");
             std::process::exit(2);
@@ -251,7 +255,8 @@ mod setup {
 
     /// Copies the APO next to this tool into Program Files, where audiodg (LocalService) can
     /// read it. A loaded old copy is renamed aside first; Windows allows renaming in-use DLLs.
-    fn deploy_dll() -> std::io::Result<PathBuf> {
+    /// Returns whether the installed copy changed.
+    fn deploy_dll() -> std::io::Result<(PathBuf, bool)> {
         let source = std::env::current_exe()?
             .parent()
             .map(|dir| dir.join("serra_apo.dll"))
@@ -259,6 +264,9 @@ mod setup {
         let dir = install_dir();
         std::fs::create_dir_all(&dir)?;
         let target = dir.join("serra_apo.dll");
+        if std::fs::read(&target).ok() == Some(std::fs::read(&source)?) {
+            return Ok((target, false));
+        }
         if target.exists() {
             let aside = dir.join(format!("serra_apo.{}.old", std::process::id()));
             let _ = std::fs::rename(&target, aside);
@@ -272,7 +280,7 @@ mod setup {
                 }
             }
         }
-        Ok(target)
+        Ok((target, true))
     }
 
     fn regsvr32(dll: &std::path::Path, unregister: bool) -> std::io::Result<()> {
@@ -299,7 +307,7 @@ mod setup {
     }
 
     pub fn install() -> std::result::Result<(), Box<dyn std::error::Error>> {
-        let dll = deploy_dll()?;
+        let (dll, mut changed) = deploy_dll()?;
         regsvr32(&dll, false)?;
         println!("registered {}", dll.display());
         let policy = init()?;
@@ -311,11 +319,14 @@ mod setup {
             }
             chain.insert(0, CLSID_SERRA_APO_STR.to_owned());
             match write_strings(&policy, &endpoint, &PKEY_COMPOSITE_FX_STREAM_EFFECT, &chain) {
-                Ok(()) => println!(
-                    "  {}: enabled ({} effects in chain)",
-                    endpoint.name,
-                    chain.len()
-                ),
+                Ok(()) => {
+                    changed = true;
+                    println!(
+                        "  {}: enabled ({} effects in chain)",
+                        endpoint.name,
+                        chain.len()
+                    )
+                }
                 Err(error) => println!("  {}: FAILED: {error}", endpoint.name),
             }
             if enhancements_disabled(&policy, &endpoint) {
@@ -325,7 +336,11 @@ mod setup {
                 );
             }
         }
-        restart_audio();
+        if changed {
+            restart_audio();
+        } else {
+            println!("nothing changed; Windows Audio was not restarted");
+        }
         Ok(())
     }
 
@@ -352,11 +367,23 @@ mod setup {
         Ok(())
     }
 
-    pub fn status() -> std::result::Result<(), Box<dyn std::error::Error>> {
+    pub fn status(json: bool) -> std::result::Result<(), Box<dyn std::error::Error>> {
         let policy = init()?;
+        let mut rows = Vec::new();
         for endpoint in endpoints()? {
             let chain = current_chain(&policy, &endpoint);
             let enabled = chain.iter().any(|clsid| is_serra(clsid));
+            if json {
+                rows.push(format!(
+                    "{{\"id\":{},\"name\":{},\"enabled\":{enabled},\"enhancementsOff\":{}}}",
+                    json_string(&String::from_utf16_lossy(
+                        endpoint.id.strip_suffix(&[0]).unwrap_or(&endpoint.id)
+                    )),
+                    json_string(&endpoint.name),
+                    enhancements_disabled(&policy, &endpoint)
+                ));
+                continue;
+            }
             let note = if enhancements_disabled(&policy, &endpoint) {
                 " (audio enhancements are off)"
             } else {
@@ -373,6 +400,23 @@ mod setup {
                 }
             );
         }
+        if json {
+            println!("[{}]", rows.join(","));
+        }
         Ok(())
+    }
+
+    fn json_string(text: &str) -> String {
+        let mut out = String::from("\"");
+        for ch in text.chars() {
+            match ch {
+                '"' => out.push_str("\\\""),
+                '\\' => out.push_str("\\\\"),
+                ch if (ch as u32) < 0x20 => out.push_str(&format!("\\u{:04x}", ch as u32)),
+                ch => out.push(ch),
+            }
+        }
+        out.push('"');
+        out
     }
 }
